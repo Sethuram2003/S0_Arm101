@@ -40,6 +40,7 @@ from S0_Arm101.tasks.pick_place.mdp.task import (
     GRIPPER_JOINT,
     GRIPPER_OPEN,
     ROBOT_BASE_POS,
+    ROBOT_BASE_ROT,
     TABLE_HEIGHT,
 )
 
@@ -57,10 +58,12 @@ ROBOT_HOME_JOINT_POS = {
 class PickPlaceSceneCfg(InteractiveSceneCfg):
     """Robot, table, apple, bowl, ground, light. No contact sensors: the policy must not need them."""
 
+    # Official SO-101 asset (assets/data/S0_ARM101.py); its USD fixes the base with a root joint.
     robot: ArticulationCfg = SO_ARM101_CFG.replace(
         prim_path="{ENV_REGEX_NS}/Robot",
-        spawn=SO_ARM101_CFG.spawn.replace(fix_root_link=True),
-        init_state=ArticulationCfg.InitialStateCfg(pos=ROBOT_BASE_POS, joint_pos=ROBOT_HOME_JOINT_POS),
+        init_state=ArticulationCfg.InitialStateCfg(
+            pos=ROBOT_BASE_POS, rot=ROBOT_BASE_ROT, joint_pos=ROBOT_HOME_JOINT_POS
+        ),
     )
 
     table: AssetBaseCfg = AssetBaseCfg(

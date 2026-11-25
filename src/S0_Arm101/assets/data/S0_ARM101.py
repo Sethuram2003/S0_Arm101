@@ -1,55 +1,124 @@
 # Copyright (c) 2022-2026, The Isaac Lab Project Developers.
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""SO-ARM101 robot configuration.
+"""SO-ARM101 robot configuration: the OFFICIAL Isaac Lab asset, set up as NVIDIA's SO-101 tutorial does.
 
-Uses the asset's OWN physics materials (friction, restitution, compliance)
-from the USD's "physx" variant payload — no contact-material override.
-
-Kept settings:
-  - make_uninstanceable=True   : needed for PhysxContactReportAPI on instances
-  - variants={"Physics":"physx"}: selects the asset's PhysX physics payload
-  - custom _spawn_so101        : tags every rigid body with the reporter API
-                                 (IsaacLab #5918 / #7205)
-  - rigid_props / articulation_props : articulation solver setup, not materials
+Source of every setting (nothing here is invented):
+  * asset: isaaclab_assets.robots.so101.SO101_CFG (Isaac Lab 3.0.0), i.e. the USD
+    {ISAAC_NUCLEUS_DIR}/Robots_Multiphysics/RobotStudio/so101_new_calib_SysID/so101_new_calib.usda,
+    PhysX variant. Its jaws have hand-built box/cylinder colliders that follow the fingers.
+    (The previous local USD, so101_new_calib_camera, gave each jaw ONE convex hull of its whole
+    mesh; that hull fills the inside of the gripper, so the 6.8 cm apple touched invisible surfaces
+    1-2 cm from the visible fingers and "stuck" to them.)
+  * spawn / material / colliders / actuators: github.com/isaac-sim/IsaacLabTutorial,
+    tasks/place_vial/config/so101/env_cfg.py, PhysX preset:
+      - the workshop contact material bound to every robot collider (friction 0.7, "max" combine,
+        compliant contact: "rigid PhysX contacts let the vial slip out of the jaws during the lift");
+      - only the fixed-jaw (gripper) and moving-jaw colliders are kept;
+      - USD-authored (SysID) drive gains, plus the SysID armature / friction / viscous damping
+        scaled for PhysX, and the softer PhysX gripper drive;
+      - soft joint limits at 98 %.
+  Not copied: the tutorial's per-robot calibration of its own workshop follower (elbow inclinometer
+  frame shift, 1449-tick gripper span, joint response fits), camera clipping and paint colour.
 """
 
 import math
-from typing import Any
 
-from isaaclab_newton.sim.schemas import NewtonArticulationCfg
-from isaaclab_physx.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
+from isaaclab_assets.robots import so101
 
 import isaaclab.sim as sim_utils
-from isaaclab.actuators import ImplicitActuatorCfg
-from isaaclab.assets.articulation import ArticulationCfg
+from isaaclab.sim.utils import clone
 from isaaclab.utils import configclass
+from isaaclab_physx.sim.spawners.materials import PhysxRigidBodyMaterialCfg
 
-from S0_Arm101.assets import S0_ARM101_CAMERA_USD
-
+ARM_JOINTS = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll"]
 
 # ---------------------------------------------------------------------------
-# Hardware constants — Feetech STS3215-C047, 12 V
+# Contact material (tutorial: WORKSHOP_CONTACT_MATERIAL)
 # ---------------------------------------------------------------------------
-SO101_USD_PATH = str(S0_ARM101_CAMERA_USD)
+WORKSHOP_CONTACT_MATERIAL = PhysxRigidBodyMaterialCfg(
+    static_friction=0.7,
+    dynamic_friction=0.7,
+    restitution=0.0,
+    friction_combine_mode="max",
+    compliant_contact_stiffness=1.57e5,
+    compliant_contact_damping=1.12e3,
+    compliant_contact_acceleration_spring=True,
+)
 
-STS3215_STALL_TORQUE_NM = 2.94
-STS3215_VELOCITY_LIMIT_RAD_S = 3.0
-
-WORKSHOP_INITIAL_JOINT_POSITION = {
-    "shoulder_pan": -0.122,
-    "shoulder_lift": -0.907,
-    "elbow_flex": 0.190 + math.radians(6.4),
-    "wrist_flex": 1.480,
-    "wrist_roll": -0.804,
-    "gripper": math.radians(14.64),
+# ---------------------------------------------------------------------------
+# System-identified joint dynamics and their PhysX scaling (tutorial values)
+# ---------------------------------------------------------------------------
+SYS_ID_ARMATURE = {
+    "shoulder_pan": 0.06762,
+    "shoulder_lift": 0.027645,
+    "elbow_flex": 0.03772,
+    "wrist_flex": 0.050714,
+    "wrist_roll": 0.054898,
+    "gripper": 0.077625,
 }
+SYS_ID_JOINT_DAMPING = {  # N m s / rad
+    "shoulder_pan": math.degrees(0.0277631095),
+    "shoulder_lift": math.degrees(0.00979871475),
+    "elbow_flex": math.degrees(0.0139039735),
+    "wrist_flex": math.degrees(0.0187076781),
+    "wrist_roll": math.degrees(0.028582751),
+    "gripper": math.degrees(0.0167301153),
+}
+SYS_ID_JOINT_FRICTION = {
+    "shoulder_pan": 0.347432,
+    "shoulder_lift": 0.344793,
+    "elbow_flex": 0.41119,
+    "wrist_flex": 0.248233,
+    "wrist_roll": 0.221761,
+    "gripper": 0.083458,
+}
+PHYSX_JOINT_FRICTION_SCALE = {
+    "shoulder_pan": 1.5,
+    "shoulder_lift": 1.5,
+    "elbow_flex": 1.0,
+    "wrist_flex": 1.0,
+    "wrist_roll": 1.5,
+    "gripper": 2.0,
+}
+PHYSX_JOINT_VISCOUS_SCALE = {
+    "shoulder_pan": 2.0,
+    "shoulder_lift": 3.0,
+    "elbow_flex": 1.5,
+    "wrist_flex": 3.0,
+    "wrist_roll": 2.0,
+    "gripper": 2.0,
+}
+PHYSX_JOINT_FRICTION = {n: v * PHYSX_JOINT_FRICTION_SCALE[n] for n, v in SYS_ID_JOINT_FRICTION.items()}
+PHYSX_JOINT_DAMPING = {n: v * PHYSX_JOINT_VISCOUS_SCALE[n] for n, v in SYS_ID_JOINT_DAMPING.items()}
+PHYSX_GRIPPER_STIFFNESS = 68.2508 * 0.6
+"""A softer gripper drive on PhysX reproduces Newton's stall angle (tutorial)."""
+
+
+def _subset(values: dict[str, float], names: list[str]) -> dict[str, float]:
+    return {name: values[name] for name in names}
 
 
 # ---------------------------------------------------------------------------
-# Custom spawn: tag every rigid body with contact reporter API
-# Physics materials come from the USD; nothing is overridden here.
+# Spawn (tutorial: _spawn_so101, without the per-robot calibration)
 # ---------------------------------------------------------------------------
+def _remove_non_gripper_colliders(robot_prim) -> None:
+    """Keep fixed jaw, moving jaw and camera-mount contacts; retain all link dynamics/visuals (tutorial)."""
+    from pxr import Usd, UsdPhysics
+
+    root = robot_prim.GetPath()
+    for prim in Usd.PrimRange(robot_prim):
+        if not prim.HasAPI(UsdPhysics.CollisionAPI):
+            continue
+        link = prim.GetPath().MakeRelativePath(root).pathString.split("/", 1)[0]
+        if link not in ("gripper", "moving_jaw_so101_v1"):
+            prim.RemoveAPI(UsdPhysics.CollisionAPI)
+            prim.RemoveAPI(UsdPhysics.MeshCollisionAPI)
+            prim.RemoveProperty("physics:collisionEnabled")
+            prim.RemoveProperty("physics:approximation")
+
+
+@clone
 def _spawn_so101(
     prim_path: str,
     cfg: "SO101SpawnCfg",
@@ -57,137 +126,60 @@ def _spawn_so101(
     orientation: tuple[float, float, float, float] | None = None,
     **kwargs,
 ):
-    """Spawn the SO-101, tag every rigid body with PhysxContactReportAPI, and
-    bind a high-friction material to the jaw links only.
-    """
-    from pxr import Usd, UsdPhysics, PhysxSchema
+    """Spawn the official SO-101, bind the workshop contact material, keep only the gripper colliders."""
+    # simulator imports stay inside: the config is imported before Isaac Sim starts
     from isaaclab.sim.spawners.from_files.from_files import spawn_from_usd
     from isaaclab.sim.spawners.materials.physics_materials import spawn_physics_material
     from isaaclab.sim.utils import bind_physics_material
-    from isaaclab_physx.sim.spawners.materials import PhysxRigidBodyMaterialCfg
 
-    # ---- 1. Spawn the USD ----
-    prim = spawn_from_usd(
-        prim_path, cfg, translation=translation, orientation=orientation, **kwargs
-    )
+    prim = spawn_from_usd(prim_path, cfg, translation=translation, orientation=orientation, **kwargs)
     stage = prim.GetStage()
-
-    # ---- 2. Tag every rigid body with the contact reporter API ----
-    tagged_paths: list[str] = []
-    for child in Usd.PrimRange(prim):
-        if child.HasAPI(UsdPhysics.RigidBodyAPI):
-            PhysxSchema.PhysxContactReportAPI.Apply(child)
-            tagged_paths.append(child.GetPath().pathString)
-
-    print(f"[SO101] Tagged {len(tagged_paths)} rigid bodies under {prim.GetPath()}:")
-    for p in tagged_paths:
-        print(f"         {p}")
-
-    # ---- 3. Bind high-friction material to the jaws only ----
-    jaw_material = PhysxRigidBodyMaterialCfg(
-        static_friction=1.0,
-        dynamic_friction=1.0,
-        restitution=0.0,
-        friction_combine_mode="max",
-        compliant_contact_stiffness=1.57e5,
-        compliant_contact_damping=1.12e3,
-        compliant_contact_acceleration_spring=True,
-    )
-
-    jaw_material_path = f"{prim_path}/jawMaterial"
-    spawn_physics_material(jaw_material_path, jaw_material, stage=stage)
-
-    bound_count = 0
-    for jaw_subpath in (
-        "Geometry/base_link/shoulder_link/upper_arm_link/lower_arm_link/wrist_link/gripper_link",
-        "Geometry/base_link/shoulder_link/upper_arm_link/lower_arm_link/wrist_link/gripper_link/moving_jaw_so101_v1_link",
-    ):
-        jaw_prim = stage.GetPrimAtPath(f"{prim_path}/{jaw_subpath}")
-        if jaw_prim.IsValid():
-            bind_physics_material(jaw_prim.GetPath().pathString, jaw_material_path, stage=stage)
-            bound_count += 1
-        else:
-            print(f"[SO101] WARNING: jaw prim not found: {prim_path}/{jaw_subpath}")
-
-    print(f"[SO101] Bound jaw friction material to {bound_count} jaw link(s)")
-
+    material_path = f"{prim_path}/workshopContactMaterial"
+    spawn_physics_material(material_path, WORKSHOP_CONTACT_MATERIAL, stage=stage)
+    bind_physics_material(prim_path, material_path, stage=stage)
+    _remove_non_gripper_colliders(prim)
+    print(f"[SO101] official asset at {prim.GetPath()}: workshop contact material, gripper-only colliders")
     return prim
 
 
 @configclass
 class SO101SpawnCfg(sim_utils.UsdFileCfg):
     """UsdFileCfg subclass so `func` lives on the class, not as a kwarg."""
+
     func = _spawn_so101
 
 
 # ---------------------------------------------------------------------------
-# Robot articulation
+# Robot articulation (tutorial: SO101_CFG, PhysX preset)
 # ---------------------------------------------------------------------------
-SO_ARM101_CFG = ArticulationCfg(
+SO_ARM101_CFG = so101.SO101_CFG.replace(
     spawn=SO101SpawnCfg(
-        usd_path=SO101_USD_PATH,
-        make_uninstanceable=True,           # needed for reporter API on instances
-        variants={"Physics": "physx"},      # selects the USD's PhysX payload
-        rigid_props=PhysxRigidBodyCfg(
-            disable_gravity=False,
-            retain_accelerations=False,
-            linear_damping=0.0,
-            angular_damping=0.0,
-            max_linear_velocity=1000.0,
-            max_angular_velocity=1000.0,
-            max_depenetration_velocity=5.0,
-        ),
-        articulation_props=[
-            PhysxArticulationCfg(
-                enabled_self_collisions=False,
-                solver_position_iteration_count=8,
-                solver_velocity_iteration_count=0,
-            ),
-            NewtonArticulationCfg(self_collision_enabled=False),
-        ],
-    ),
-    init_state=ArticulationCfg.InitialStateCfg(
-        joint_pos=WORKSHOP_INITIAL_JOINT_POSITION,
-        joint_vel={".*": 0.0},
+        **{
+            **vars(so101.SO101_CFG.spawn),
+            "func": _spawn_so101,
+            # The asset instances its collision meshes; binding the contact material needs real prims.
+            "make_uninstanceable": True,
+            "activate_contact_sensors": True,
+            "variants": {"Robot": "robot", "Sensor": "sensors", "Physics": "physx"},
+        }
     ),
     actuators={
-        "shoulder_pan_actuator": ImplicitActuatorCfg(
-            joint_names_expr=["shoulder_pan"],
-            joint_velocity_limit=STS3215_VELOCITY_LIMIT_RAD_S,
-            joint_effort_limit=STS3215_STALL_TORQUE_NM,
-            stiffness=40.0, damping=1.0,
+        "arm": so101.SO101_CFG.actuators["usd"].replace(
+            joint_names_expr=ARM_JOINTS,
+            armature=_subset(SYS_ID_ARMATURE, ARM_JOINTS),
+            friction=_subset(PHYSX_JOINT_FRICTION, ARM_JOINTS),
+            dynamic_friction=_subset(PHYSX_JOINT_FRICTION, ARM_JOINTS),
+            viscous_friction=_subset(PHYSX_JOINT_DAMPING, ARM_JOINTS),
         ),
-        "shoulder_lift_actuator": ImplicitActuatorCfg(
-            joint_names_expr=["shoulder_lift"],
-            joint_velocity_limit=STS3215_VELOCITY_LIMIT_RAD_S,
-            joint_effort_limit=STS3215_STALL_TORQUE_NM,
-            stiffness=40.0, damping=1.0,
-        ),
-        "elbow_flex_actuator": ImplicitActuatorCfg(
-            joint_names_expr=["elbow_flex"],
-            joint_velocity_limit=STS3215_VELOCITY_LIMIT_RAD_S,
-            joint_effort_limit=STS3215_STALL_TORQUE_NM,
-            stiffness=30.0, damping=1.0,
-        ),
-        "wrist_flex_actuator": ImplicitActuatorCfg(
-            joint_names_expr=["wrist_flex"],
-            joint_velocity_limit=STS3215_VELOCITY_LIMIT_RAD_S,
-            joint_effort_limit=STS3215_STALL_TORQUE_NM,
-            stiffness=15.0, damping=0.5,
-        ),
-        "wrist_roll_actuator": ImplicitActuatorCfg(
-            joint_names_expr=["wrist_roll"],
-            joint_velocity_limit=STS3215_VELOCITY_LIMIT_RAD_S,
-            joint_effort_limit=STS3215_STALL_TORQUE_NM,
-            stiffness=10.0, damping=0.5,
-        ),
-        "gripper_actuator": ImplicitActuatorCfg(
+        "gripper": so101.SO101_CFG.actuators["usd"].replace(
             joint_names_expr=["gripper"],
-            joint_velocity_limit=STS3215_VELOCITY_LIMIT_RAD_S,
-            joint_effort_limit=STS3215_STALL_TORQUE_NM,
-            stiffness=15.0, damping=0.5,
+            armature=_subset(SYS_ID_ARMATURE, ["gripper"]),
+            friction=_subset(PHYSX_JOINT_FRICTION, ["gripper"]),
+            dynamic_friction=_subset(PHYSX_JOINT_FRICTION, ["gripper"]),
+            viscous_friction=_subset(PHYSX_JOINT_DAMPING, ["gripper"]),
+            stiffness={"gripper": PHYSX_GRIPPER_STIFFNESS},
         ),
     },
-    soft_joint_pos_limit_factor=1.0,
+    soft_joint_pos_limit_factor=0.98,
 )
-"""Configuration of SO-ARM101 (Feetech STS3215-C047 follower arm)."""
+"""Official SO-101 (Isaac Lab 3.0.0 asset) with the tutorial's PhysX contact and joint setup."""

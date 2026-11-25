@@ -11,16 +11,15 @@ home-pose episodes still teach the approach.
 
 How a start is built (all on the GPU, batched):
   1. arm joints = PREGRASP_Q + small random noise, gripper open;
-  2. a few Jacobian steps on the exact so101_new_calib.urdf forward kinematics (checked against
-     probe_scene.py: pad gap 0.1259 m open / 0.0187 m closed, identical) move the jaw-closing
+  2. a few Jacobian steps on the exact forward kinematics of the official SO-101 USD (pad gap
+     0.1259 m open, as measured by probe_scene.py) move the jaw-closing
      point to the apple's centre height, gripper orientation unchanged;
   3. the apple is put there, on the table. Samples with a fingertip in the table are left at
      the normal home start.
   4. `lifted_fraction` of them instead start with the jaws closed on the apple in the air.
 
 The jaw-closing point is where the pads touch an apple of diameter 2 * APPLE_RADIUS
-(gripper_stall_angle), so this works for any apple size: ball 0.565 rad, real apple ~0.83 rad.
-PREGRASP_Q was solved offline: gripper pointing straight down, jaws around (0.20, -0.15).
+(gripper_stall_angle), so this works for any apple size: real apple ~0.70 rad.
 """
 
 from __future__ import annotations
@@ -48,38 +47,47 @@ from .task import (
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
 
-# Joint origins (xyz, rpy) in the parent link, copied from so101_new_calib.urdf.
-_URDF_JOINTS = {
-    "shoulder_pan": ((0.0388353, -8.97657e-09, 0.0624), (3.14159, 4.18253e-17, -3.14159)),
-    "shoulder_lift": ((-0.0303992, -0.0182778, -0.0542), (-1.5708, -1.5708, 0.0)),
-    "elbow_flex": ((-0.11257, -0.028, 1.73763e-16), (-3.63608e-16, 8.74301e-16, 1.5708)),
-    "wrist_flex": ((-0.1349, 0.0052, 3.62355e-17), (4.02456e-15, 8.67362e-16, -1.5708)),
-    "wrist_roll": ((5.55112e-17, -0.0611, 0.0181), (1.5708, 0.0486795, 3.14159)),
-    "gripper": ((0.0202, 0.0188, -0.0234), (1.5708, -5.24284e-08, -1.41553e-15)),
+# Joint frames (position, quaternion w-x-y-z) in the parent link, copied from the OFFICIAL Isaac Lab
+# SO-101 USD (Robots_Multiphysics/RobotStudio/so101_new_calib_SysID, physics:localPos0/localRot0;
+# localPos1/localRot1 are identity). FK from these reproduces the USD's rest pose exactly, and the
+# open pad gap (0.1259 m) matches probe_scene.py.
+_JOINT_FRAMES = {
+    "shoulder_pan": ((0.020791, -0.023075, 0.094882), (8.963205e-7, -0.7071055, -0.7071081, 8.9632374e-7)),
+    "shoulder_lift": ((-0.030399, -0.018278, -0.0542), (0.4999982, -0.5, -0.5, -0.50000185)),
+    "elbow_flex": ((-0.11257, -0.028, 0.0), (0.7071055, -6.378481e-16, -2.3060708e-16, 0.7071081)),
+    "wrist_flex": ((-0.1349, 0.0052, 0.0), (0.7071055, 2.1600662e-15, -1.3619623e-16, -0.7071081)),
+    "wrist_roll": ((0.0, -0.0611, 0.0181), (8.631542e-7, 9.2948994e-7, 0.7071081, 0.7071055)),
+    "gripper": ((0.0202, 0.0188, -0.0234), (0.7071055, 0.7071081, -4.92038e-15, -4.8840093e-15)),
 }
-PREGRASP_Q = (0.714, 0.1378, 0.2562, 1.1768, -0.3112)
-"""Arm joints (ARM_JOINTS order) with the jaws around the nominal apple, gripper pointing down."""
+PREGRASP_Q = (0.7399, 0.3487, -0.049, 1.2711, -0.3112)
+"""Arm joints (ARM_JOINTS order): gripper pointing straight down, jaws around the nominal apple
+(0.20, -0.15), robot base placed as in task.py (solved offline on the official kinematics)."""
 PREGRASP_NOISE = (0.15, 0.06, 0.06, 0.10, 0.50)
 """Uniform +/- noise per arm joint [rad], so the policy sees many grasp approaches."""
-PAD_CONTACT_GAP = 0.0187
-"""Pad-centre distance when the two pads touch (gripper fully closed, probe). Pads touch an apple
-of width D at pad-centre distance D + PAD_CONTACT_GAP."""
-HELD_SQUEEZE_MARGIN = 0.002
-"""Held starts: jaws set this much [m] wider than the apple, so the (not quite round) apple never
-starts inside a finger; the closing jaw takes it up within a step."""
+PAD_CONTACT_GAP = 0.0101
+"""The fingertip pad points sit inside the official jaws' fingertip collision boxes (Cube_09 on the
+fixed jaw, Cube_02 on the moving jaw): along the line between the pads the box surfaces are
+4.2 + 5.9 mm in (measured from the official USD, 9.6-10.9 mm over the jaw range). Pads touch an
+apple of width D at pad-centre distance D + PAD_CONTACT_GAP."""
+HELD_SQUEEZE_MARGIN = 0.010
+"""Held starts: jaws set to the angle for an apple this much [m] wider. The 6.8 cm apple also
+touches the moving jaw behind its fingertip (Cube_03); with 10 mm neither jaw's collision boxes
+start inside the apple (checked against the official USD boxes). The closing jaw takes it up
+within a step."""
 LIFT_RANGE = (0.02, 0.10)
 """Held-in-the-air starts: jaws raised this far [m] above the on-table grasp."""
-APPLE_CLEARANCE = 0.006
+APPLE_CLEARANCE = 0.008
 """Apple placed this far [m] from the jaw-closing point, away from the fixed finger, so it starts free."""
 
 
-def _homogeneous(xyz, rpy, device) -> torch.Tensor:
-    r, p, y = rpy
-    cr, sr, cp, sp, cy, sy = math.cos(r), math.sin(r), math.cos(p), math.sin(p), math.cos(y), math.sin(y)
+def _homogeneous(xyz, wxyz, device) -> torch.Tensor:
+    w, x, y, z = wxyz
+    n = math.sqrt(w * w + x * x + y * y + z * z)
+    w, x, y, z = w / n, x / n, y / n, z / n
     rot = [
-        [cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr],
-        [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr],
-        [-sp, cp * sr, cp * cr],
+        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
     ]
     t = torch.eye(4, device=device)
     t[:3, :3] = torch.tensor(rot, device=device)
@@ -101,8 +109,8 @@ def gripper_fk_base(arm_q: torch.Tensor, gripper_q: torch.Tensor) -> tuple[torch
     device = arm_q.device
     t = torch.eye(4, device=device).expand(arm_q.shape[0], 4, 4)
     for k, name in enumerate(ARM_JOINTS):
-        t = t @ _homogeneous(*_URDF_JOINTS[name], device) @ _rot_z(arm_q[:, k])
-    jaw = t @ _homogeneous(*_URDF_JOINTS["gripper"], device) @ _rot_z(gripper_q)
+        t = t @ _homogeneous(*_JOINT_FRAMES[name], device) @ _rot_z(arm_q[:, k])
+    jaw = t @ _homogeneous(*_JOINT_FRAMES["gripper"], device) @ _rot_z(gripper_q)
     fixed = (t @ torch.tensor((*FIXED_PAD_OFFSET, 1.0), device=device))[:, :3]
     moving = (jaw @ torch.tensor((*MOVING_PAD_OFFSET, 1.0), device=device))[:, :3]
     return t, fixed, moving
@@ -118,8 +126,8 @@ _STALL_CACHE: dict[float, float] = {}
 
 
 def gripper_stall_angle(width: float = 2 * APPLE_RADIUS) -> float:
-    """Jaw angle [rad] at which both pads touch an apple `width` wide (bisection on the URDF FK).
-    5 cm ball -> 0.565 rad (matches the probe), real apple 6.84 cm -> ~0.83 rad."""
+    """Jaw angle [rad] at which both pads touch an apple `width` wide (bisection on the FK).
+    Official jaws: real apple 6.84 cm -> ~0.70 rad."""
     if width not in _STALL_CACHE:
         arm = torch.tensor([PREGRASP_Q])
         lo, hi = -0.2, GRIPPER_OPEN
@@ -234,11 +242,12 @@ def assisted_start(
 
 
 def _raise_jaws(
-    arm_q: torch.Tensor, raise_by: torch.Tensor, limits: torch.Tensor, jaw: float, iters: int = 10
+    arm_q: torch.Tensor, raise_by: torch.Tensor, limits: torch.Tensor, jaw: float, iters: int = 40
 ) -> torch.Tensor:
     """Move the jaw-closing point (pad midpoint at jaw angle `jaw`) straight up by `raise_by` [m]
-    (negative = down) with the gripper orientation kept: least squares on the URDF forward
-    kinematics, wrist_roll untouched, joint limits respected."""
+    (negative = down) with the gripper orientation kept: Jacobian least-squares steps on the forward
+    kinematics, the goal ramped in over the first half of the iterations and each step limited to
+    0.1 rad (a single full step overshoots into the joint limits), wrist_roll untouched."""
     grip = torch.full((arm_q.shape[0],), jaw, device=arm_q.device)
 
     def features(q):
@@ -246,9 +255,10 @@ def _raise_jaws(
         return torch.cat([0.5 * (fixed + moving), 0.05 * t[:, :3, 2]], dim=-1)
 
     q = arm_q.clone()
-    goal = features(q)
-    goal[:, 2] += raise_by
-    for _ in range(iters):
+    start = features(q)
+    for i in range(iters):
+        goal = start.clone()
+        goal[:, 2] += raise_by * min(1.0, (i + 1) / (iters // 2))
         f0 = features(q)
         cols = []
         for k in range(4):
@@ -256,7 +266,7 @@ def _raise_jaws(
             qk[:, k] += 1e-3
             cols.append((features(qk) - f0) / 1e-3)
         jac = torch.stack(cols, dim=-1)  # (n, 6, 4)
-        q[:, :4] += (torch.linalg.pinv(jac) @ (goal - f0).unsqueeze(-1)).squeeze(-1)
+        step = (torch.linalg.pinv(jac) @ (goal - f0).unsqueeze(-1)).squeeze(-1).clamp(-0.1, 0.1)
+        q[:, :4] += step
         q = torch.maximum(torch.minimum(q, limits[..., 1]), limits[..., 0])
     return q
-

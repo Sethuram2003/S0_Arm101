@@ -135,7 +135,9 @@ else:
     quat = T._t(apple.data.root_quat_w)[:1]
     off = torch.tensor([centre_offset], device=root.device)
     rest_centre_z = float((root + math_utils.quat_apply(quat, off))[0, 2] - T.table_z(env)[0])
-    clear_opening = float(torch.linalg.vector_norm(fixed_pad - moving_pad)) - 0.0187
+    from S0_Arm101.tasks.pick_place.mdp.assisted_start import PAD_CONTACT_GAP
+
+    clear_opening = float(torch.linalg.vector_norm(fixed_pad - moving_pad)) - PAD_CONTACT_GAP
     print("\n---- compare with / paste into src/S0_Arm101/tasks/pick_place/mdp/task.py ----")
     print(f"APPLE_RADIUS = {0.5 * apple_width:.4f}")
     print(f"APPLE_CENTER_OFFSET = ({centre_offset[0]:.4f}, {centre_offset[1]:.4f}, {centre_offset[2]:.4f})")

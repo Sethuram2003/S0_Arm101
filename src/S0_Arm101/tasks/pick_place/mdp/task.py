@@ -26,7 +26,13 @@ if TYPE_CHECKING:
 # Scene layout (env-local frame, metres). env_cfg.py imports these.
 # ---------------------------------------------------------------------------
 TABLE_HEIGHT = 0.95
-ROBOT_BASE_POS = (0.0, 0.0, TABLE_HEIGHT + 0.001)
+TABLE_TOP_OFFSET = -0.0031
+"""Measured table surface relative to TABLE_HEIGHT (probe: a 5 cm ball rests with its centre at +0.0219)."""
+# Official SO-101 USD: base geometry starts 0.0301 m above the base frame, and at zero joint angles
+# the arm points along -y. Like NVIDIA's tutorial: seat the base on the table, turn it +90 deg about z.
+ROBOT_BASE_POS = (0.0, 0.0, TABLE_HEIGHT + TABLE_TOP_OFFSET - 0.030081447775408447)
+ROBOT_BASE_ROT = (0.0, 0.0, 0.7071068, 0.7071068)
+"""+90 degrees about world z, (x, y, z, w): the arm faces +x."""
 APPLE_XY = (0.20, -0.15)
 BOWL_XY = (0.20, 0.15)
 APPLE_RANDOM_XY = 0.03

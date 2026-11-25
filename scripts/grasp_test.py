@@ -8,6 +8,7 @@ Every env starts with the open jaws around the apple (assisted start), then:
     1.0 s  close the jaws
     2.0 s  raise the jaw midpoint straight up 7.5 cm (gripper keeps pointing down)
     2.0 s  hold still
+    1.5 s  OPEN the jaws, arm still: the apple must fall (if it stays on a finger, contact is sticky)
 The envs are split into groups that grip the apple at different heights (pads above / at /
 below the apple's equator). If the apple does not come up with the arm here, no reward can
 teach the policy to lift it, and the fix is in the physics / grasp geometry, not in RL.
@@ -41,7 +42,7 @@ from S0_Arm101.tasks.pick_place.mdp import task as T  # noqa: E402
 from S0_Arm101.tasks.pick_place.mdp.assisted_start import gripper_fk_base  # noqa: E402
 
 DZ = [float(x) for x in args.dz.split(",")]
-SETTLE, CLOSE, LIFT, HOLD = 10, 30, 60, 60  # policy steps (30 Hz)
+SETTLE, CLOSE, LIFT, HOLD, RELEASE = 10, 30, 60, 60, 45  # policy steps (30 Hz)
 LIFT_PER_STEP = 0.075 / LIFT  # [m]
 
 cfg = PickPlaceEnvCfg()
@@ -135,7 +136,8 @@ def report(step: int, phase: str) -> None:
 
 
 action = torch.zeros(n, env.action_manager.total_action_dim, device=env.device)
-total = SETTLE + CLOSE + LIFT + HOLD
+total = SETTLE + CLOSE + LIFT + HOLD + RELEASE
+held_before_release = None
 for step in range(total):
     action.zero_()
     if step < SETTLE:
@@ -145,9 +147,14 @@ for step in range(total):
     elif step < SETTLE + CLOSE + LIFT:
         phase, action[:, -1] = "lift", -1.0
         action[:, :5] = lift_action(LIFT_PER_STEP)
-    else:
+    elif step < SETTLE + CLOSE + LIFT + HOLD:
         phase, action[:, -1] = "hold", -1.0
+    else:
+        phase, action[:, -1] = "open", 1.0
     env.step(action)
+    if step == SETTLE + CLOSE + LIFT + HOLD - 1:
+        held_before_release = (T.apple_height(env) > 0.04) & T.is_grasped(env)
+        lifted_summary = (T.apple_height(env).clone(), held_before_release.clone())
     if step == SETTLE + CLOSE - 1:  # just before lifting: where do the pads touch the apple?
         fixed, moving = T.pad_positions_w(env)
         apple_z = T.apple_pos_w(env)[:, 2]
@@ -161,13 +168,26 @@ for step in range(total):
         report(step, phase)
 
 print("\n================ GRASP TEST ================")
-h, grasped = T.apple_height(env), T.is_grasped(env)
+h_lift, held = lifted_summary
+h_end = T.apple_height(env)
+fixed, moving = T.pad_positions_w(env)
+apple = T.apple_pos_w(env)
+# pad box surface to apple surface: the pad points sit 4.2 / 5.9 mm inside the official fingertip boxes
+gap_f = torch.linalg.vector_norm(fixed - apple, dim=-1) - T.APPLE_RADIUS - 0.0042
+gap_m = torch.linalg.vector_norm(moving - apple, dim=-1) - T.APPLE_RADIUS - 0.0059
+grip_open = T.gripper_pos(env)
 for g, dz in enumerate(DZ):
     m = (group == g) & valid
     if m.any():
-        ok = (h[m] > 0.04) & grasped[m]
-        print(f"jaws {dz * 100:+.1f} cm vs apple centre: apple lifted >4 cm and held for 2 s in "
-              f"{ok.float().mean() * 100:5.1f}% of {int(m.sum())} envs (mean height {h[m].mean() * 100:.2f} cm)")
+        print(f"jaws {dz * 100:+.1f} cm vs apple centre: lifted >4 cm and held for 2 s in "
+              f"{held[m].float().mean() * 100:5.1f}% of {int(m.sum())} envs (mean height {h_lift[m].mean() * 100:.2f} cm)")
+        mh = m & held
+        if mh.any():
+            fell = (h_end[mh] < 0.02).float().mean() * 100
+            stuck = (h_end[mh] > 0.04).float().mean() * 100
+            print(f"    after OPENING the jaws (gripper at {grip_open[mh].mean():+.2f} rad): fell {fell:5.1f}%  "
+                  f"STILL UP (sticking) {stuck:5.1f}%   apple-to-pad gap fixed {gap_f[mh].mean() * 1000:+.1f} mm, "
+                  f"moving {gap_m[mh].mean() * 1000:+.1f} mm (negative = finger inside the apple)")
 print("============================================\n")
 
 env.close()
