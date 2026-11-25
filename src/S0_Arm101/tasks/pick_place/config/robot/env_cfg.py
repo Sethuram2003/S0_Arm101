@@ -71,7 +71,7 @@ class PickPlaceSceneCfg(InteractiveSceneCfg):
 
     apple: RigidObjectCfg = APPLE_CFG.replace(
         prim_path="{ENV_REGEX_NS}/Apple",
-        spawn=APPLE_CFG.spawn.replace(radius=APPLE_RADIUS),
+        spawn=APPLE_CFG.spawn.replace(),
         init_state=APPLE_CFG.init_state.replace(pos=(*APPLE_XY, TABLE_HEIGHT + APPLE_REST_Z + 0.005)),
     )
 
