@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import RigidObjectCfg
-from isaaclab.sim.spawners.from_files.from_files import spawn_from_usd
 from isaaclab.utils import configclass
 from isaaclab_physx.sim.spawners.materials import PhysxRigidBodyMaterialCfg
 
@@ -40,8 +39,12 @@ def _spawn_apple(
     **kwargs,
 ):
     """Spawn the apple USD; apply only the overrides that are set (default: none)."""
+    # All simulator imports stay INSIDE this function: the task config is imported before Isaac
+    # Sim starts, and importing pxr / the spawners at that point loads a second, mismatched USD
+    # library that breaks Isaac Sim's own (undefined symbol pxrInternal_v0_25_11...).
     from pxr import PhysxSchema, Usd, UsdPhysics
 
+    from isaaclab.sim.spawners.from_files.from_files import spawn_from_usd
     from isaaclab.sim.spawners.materials.physics_materials import spawn_physics_material
     from isaaclab.sim.utils import bind_physics_material
 
