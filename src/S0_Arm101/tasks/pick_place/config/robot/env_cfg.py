@@ -30,7 +30,7 @@ from S0_Arm101.assets.data.Bowl import BOWL_CFG
 from S0_Arm101.assets.data.S0_ARM101 import SO_ARM101_CFG
 from S0_Arm101.tasks.pick_place import mdp
 from S0_Arm101.tasks.pick_place.mdp.task import (
-    APPLE_RADIUS,
+    APPLE_CENTER_OFFSET,
     APPLE_RANDOM_XY,
     APPLE_REST_Z,
     APPLE_XY,
@@ -69,10 +69,12 @@ class PickPlaceSceneCfg(InteractiveSceneCfg):
         spawn=UsdFileCfg(usd_path=str(TABLE_INSTANCEABLE_USD)),
     )
 
+    # The real apple's rigid-body origin is at its bottom: origin = centre - APPLE_CENTER_OFFSET.
     apple: RigidObjectCfg = APPLE_CFG.replace(
         prim_path="{ENV_REGEX_NS}/Apple",
-        spawn=APPLE_CFG.spawn.replace(),
-        init_state=APPLE_CFG.init_state.replace(pos=(*APPLE_XY, TABLE_HEIGHT + APPLE_REST_Z + 0.005)),
+        init_state=APPLE_CFG.init_state.replace(
+            pos=(*APPLE_XY, TABLE_HEIGHT + APPLE_REST_Z - APPLE_CENTER_OFFSET[2] + 0.005)
+        ),
     )
 
     bowl: AssetBaseCfg = BOWL_CFG.replace(
@@ -189,7 +191,7 @@ class RewardsCfg:
 class TerminationsCfg:
     time_out = DoneTerm(func=isaac_mdp.time_out, time_out=True)
     apple_off_table = DoneTerm(func=mdp.apple_off_table)
-    # Training does NOT end on success (it keeps earning 4/step in the bowl). Play turns this on.
+    # Training does NOT end on success (it keeps earning 6/step in the bowl). Play turns this on.
     success: DoneTerm | None = None
 
 

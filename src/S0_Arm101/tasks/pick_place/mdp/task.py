@@ -33,14 +33,20 @@ APPLE_RANDOM_XY = 0.03
 """+/- reset noise on the apple position [m]. Widen once the policy works."""
 
 # ---------------------------------------------------------------------------
-# Apple (exact) and bowl (MEASURE with scripts/probe_scene.py)
+# Apple and bowl (MEASURE with scripts/probe_scene.py)
 # ---------------------------------------------------------------------------
-APPLE_RADIUS = 0.025
-"""The apple is a primitive sphere (assets/data/Apple.py), so its size is exact.
-5 cm diameter should fit easily inside the open SO-101 jaws (check with probe --hold)."""
-APPLE_REST_Z = 0.022
-"""Apple centre height above TABLE_HEIGHT when resting on the table. Probe 2026-11-25: 0.0219
-(the table surface is ~3 mm below TABLE_HEIGHT)."""
+# The real SimReady apple (assets/data/Apple.py, sm_food_produce_apple_b01_01.usd). Measured from
+# the USD itself: mesh 7.00 x 6.68 x 6.83 cm, rigid-body origin at the BOTTOM of the apple.
+# Re-check with `scripts/probe_scene.py --headless` (it prints these three lines ready to paste).
+APPLE_RADIUS = 0.0342
+"""Half the apple's horizontal width [m] (what the jaws close on): (7.00 + 6.68) / 4 cm."""
+APPLE_CENTER_OFFSET = (0.0002, -0.0006, 0.0341)
+"""Apple centre relative to its rigid-body origin, in the apple's own frame [m] (bbox centre).
+Everything (observations, rewards, grasp checks, assisted starts) works with the CENTRE via
+apple_pos_w(); only the spawn / reset code deals with the origin."""
+APPLE_REST_Z = 0.031
+"""Apple CENTRE height above TABLE_HEIGHT when resting on the table: table surface (~3 mm below
+TABLE_HEIGHT, probe) + 3.41 cm. Ball was 0.0219."""
 BOWL_INNER_RADIUS = 0.055
 """Apple centre within this horizontal distance of the bowl centre. Probe: bowl outer radius 0.0733."""
 BOWL_RIM_Z = 0.063
@@ -133,8 +139,22 @@ def robot_base_pos_w(env: ManagerBasedRLEnv) -> torch.Tensor:
     return _t(env.scene["robot"].data.root_pos_w)[:, :3]
 
 
+def _apple_offset_w(env: ManagerBasedRLEnv) -> torch.Tensor:
+    """APPLE_CENTER_OFFSET rotated into the world frame with the apple, (num_envs, 3)."""
+    quat = _t(env.scene["apple"].data.root_quat_w)
+    offset = torch.tensor(APPLE_CENTER_OFFSET, device=quat.device).expand(quat.shape[0], 3)
+    return math_utils.quat_apply(quat, offset)
+
+
 def apple_pos_w(env: ManagerBasedRLEnv) -> torch.Tensor:
-    return _t(env.scene["apple"].data.root_pos_w)[:, :3]
+    """Apple CENTRE in the world frame (the USD's rigid-body origin is at the apple's bottom)."""
+    return _t(env.scene["apple"].data.root_pos_w)[:, :3] + _apple_offset_w(env)
+
+
+def apple_vel_w(env: ManagerBasedRLEnv) -> torch.Tensor:
+    """Linear velocity of the apple CENTRE: v_origin + w x offset."""
+    data = env.scene["apple"].data
+    return _t(data.root_lin_vel_w)[:, :3] + torch.cross(_t(data.root_ang_vel_w)[:, :3], _apple_offset_w(env), dim=-1)
 
 
 def bowl_pos_w(env: ManagerBasedRLEnv) -> torch.Tensor:
@@ -237,8 +257,7 @@ def is_grasped(env: ManagerBasedRLEnv) -> torch.Tensor:
     near = _norm(tcp - apple) < GRASP_RADIUS
     blocked = gripper_pos(env) > GRIPPER_CLOSE + GRIPPER_BLOCKED_MARGIN
     off_table = apple_height(env) > GRASP_MIN_LIFT
-    apple_vel = _t(env.scene["apple"].data.root_lin_vel_w)[:, :3]
-    moves_with_tcp = _norm(apple_vel - tcp_vel_w(env)) < GRASP_MAX_REL_VEL
+    moves_with_tcp = _norm(apple_vel_w(env) - tcp_vel_w(env)) < GRASP_MAX_REL_VEL
     return near & blocked & off_table & moves_with_tcp & gripper_commanded_closed(env)
 
 
@@ -252,4 +271,4 @@ def apple_in_bowl(env: ManagerBasedRLEnv) -> torch.Tensor:
 
 def apple_still(env: ManagerBasedRLEnv) -> torch.Tensor:
     data = env.scene["apple"].data
-    return (_norm(_t(data.root_lin_vel_w)) < STILL_LIN_VEL) & (_norm(_t(data.root_ang_vel_w)) < STILL_ANG_VEL)
+    return (_norm(apple_vel_w(env)) < STILL_LIN_VEL) & (_norm(_t(data.root_ang_vel_w)) < STILL_ANG_VEL)

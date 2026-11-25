@@ -12,9 +12,9 @@ The envs are split into groups that grip the apple at different heights (pads ab
 below the apple's equator). If the apple does not come up with the arm here, no reward can
 teach the policy to lift it, and the fix is in the physics / grasp geometry, not in RL.
 
-    uv run python ~/S0_Arm101_custom/S0_Arm101/scripts/grasp_test.py --headless
-    uv run python ~/S0_Arm101_custom/S0_Arm101/scripts/grasp_test.py --headless --arm_effort 10
-    uv run python ~/S0_Arm101_custom/S0_Arm101/scripts/grasp_test.py --num_envs 12 --viz kit    # watch it
+    uv run python <repo>/scripts/grasp_test.py --headless
+    uv run python <repo>/scripts/grasp_test.py --headless --arm_effort 10
+    uv run python <repo>/scripts/grasp_test.py --num_envs 12 --viz kit    # watch it
 """
 
 import argparse
@@ -25,8 +25,8 @@ parser = argparse.ArgumentParser(description="Scripted SO-101 grasp-and-lift tes
 parser.add_argument("--num_envs", type=int, default=768)
 parser.add_argument("--dz", type=str, default="0.008,0.0,-0.005",
                     help="Jaw-closing point height relative to the apple centre [m], one group each.")
-parser.add_argument("--arm_effort", type=float, default=None, help="Override the arm effort_limit_sim [N m].")
-parser.add_argument("--gripper_effort", type=float, default=None, help="Override the gripper effort_limit_sim [N m].")
+parser.add_argument("--arm_effort", type=float, default=None, help="Override the arm joints' joint_effort_limit [N m] (default 2.94).")
+parser.add_argument("--gripper_effort", type=float, default=None, help="Override the gripper joint_effort_limit [N m] (default 2.94).")
 AppLauncher.add_app_launcher_args(parser)
 args = parser.parse_args()
 app = AppLauncher(args).app
@@ -52,10 +52,11 @@ cfg.terminations.apple_off_table = None
 cfg.terminations.success = None
 cfg.rewards.apple_lost = None
 cfg.curriculum = None
-if args.arm_effort is not None:
-    cfg.scene.robot.actuators["arm"].effort_limit_sim = args.arm_effort
-if args.gripper_effort is not None:
-    cfg.scene.robot.actuators["gripper"].effort_limit_sim = args.gripper_effort
+for name, act_cfg in cfg.scene.robot.actuators.items():  # one actuator per joint in S0_ARM101.py
+    is_gripper = T.GRIPPER_JOINT in act_cfg.joint_names_expr
+    effort = args.gripper_effort if is_gripper else args.arm_effort
+    if effort is not None:
+        act_cfg.joint_effort_limit = effort
 
 env = ManagerBasedRLEnv(cfg)
 env.reset()
@@ -64,7 +65,7 @@ arm_term = env.action_manager.get_term("arm_action")
 arm_ids = robot.find_joints(T.ARM_JOINTS, preserve_order=True)[0]
 grip_id = robot.find_joints(T.GRIPPER_JOINT)[0][0]
 for name, act in robot.actuators.items():
-    print(f"[grasp_test] actuator {name}: effort_limit={act.cfg.effort_limit_sim} "
+    print(f"[grasp_test] actuator {name}: effort_limit={act.cfg.joint_effort_limit} "
           f"stiffness={act.cfg.stiffness} damping={act.cfg.damping}")
 
 # ---- assisted starts: group g grips the apple at height DZ[g] relative to its centre ----

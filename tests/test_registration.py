@@ -16,7 +16,7 @@ def test_task_registrations():
         "S0Arm101-Pick-Place-Robot": {
             "entry_point": "isaaclab.envs:ManagerBasedRLEnv",
             "env_cfg_entry_point": "S0_Arm101.tasks.pick_place.config.robot.env_cfg:PickPlaceEnvCfg",
-            "default_agent": "rsl_rl",
+            "rsl_rl_cfg_entry_point": "S0_Arm101.tasks.pick_place.config.robot.agents.rsl_rl_ppo_cfg:PPORunnerCfg",
         },
     }
 
@@ -24,5 +24,4 @@ def test_task_registrations():
         spec = gym.spec(task_id)
         assert spec.entry_point == expected_values["entry_point"]
         assert spec.kwargs["env_cfg_entry_point"] == expected_values["env_cfg_entry_point"]
-        if "default_agent" in expected_values:
-            assert spec.kwargs["default_agent"] == expected_values["default_agent"]
+        assert spec.kwargs["rsl_rl_cfg_entry_point"] == expected_values["rsl_rl_cfg_entry_point"]

@@ -76,6 +76,27 @@ print(f"table top z (USD)          : {table_top:.4f}   (TABLE_HEIGHT = {T.TABLE_
 print(f"apple diameter             : {apple_max[0] - apple_min[0]:.4f} x {apple_max[1] - apple_min[1]:.4f} "
       f"x {apple_max[2] - apple_min[2]:.4f} m  (expect {2 * T.APPLE_RADIUS:.3f})")
 print(f"apple root above its bottom: {apple_root_spawn_z - apple_min[2]:.4f} m")
+
+
+def apple_centre_offset():
+    """Apple bbox centre relative to its rigid body, in the body frame (-> APPLE_CENTER_OFFSET)."""
+    from pxr import Gf
+
+    body = next(
+        p for p in Usd.PrimRange(stage.GetPrimAtPath(f"{ENV}/Apple"), Usd.TraverseInstanceProxies())
+        if p.HasAPI(UsdPhysics.RigidBodyAPI)
+    )
+    xf = UsdGeom.Xformable(body).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
+    centre = (Gf.Vec3d(apple_min) + Gf.Vec3d(apple_max)) / 2.0
+    rot = xf.RemoveScaleShear().ExtractRotationQuat()
+    off = rot.GetInverse().Transform(centre - xf.ExtractTranslation())
+    return (float(off[0]), float(off[1]), float(off[2])), str(body.GetPath())
+
+
+centre_offset, apple_body_path = apple_centre_offset()
+apple_width = 0.5 * ((apple_max[0] - apple_min[0]) + (apple_max[1] - apple_min[1]))
+print(f"apple rigid body           : {apple_body_path}")
+print(f"apple centre offset        : {tuple(round(v, 4) for v in centre_offset)}  (task.APPLE_CENTER_OFFSET = {T.APPLE_CENTER_OFFSET})")
 print(f"bowl rim z (above table)   : {bowl_max[2] - table_top:.4f}")
 print(f"bowl bottom vs table       : {bowl_min[2] - table_top:+.4f}  (should be ~0)")
 print(f"bowl outer radius          : {0.5 * (bowl_max[0] - bowl_min[0]):.4f}")
@@ -107,7 +128,23 @@ if args.apple_in_bowl:
     print(f"apple xy offset from bowl  : {off.tolist()}  (should be ~0; if z is near the rim height,")
     print("                             the bowl collider is convex and the apple sits on top)")
 else:
-    print(f"apple rest z               : {settled_z:.4f}   -> APPLE_REST_Z")
+    print(f"apple rest z (centre)      : {settled_z:.4f}   (task.APPLE_REST_Z = {T.APPLE_REST_Z})")
+    import isaaclab.utils.math as math_utils
+
+    root = T._t(apple.data.root_pos_w)[:1, :3]
+    quat = T._t(apple.data.root_quat_w)[:1]
+    off = torch.tensor([centre_offset], device=root.device)
+    rest_centre_z = float((root + math_utils.quat_apply(quat, off))[0, 2] - T.table_z(env)[0])
+    clear_opening = float(torch.linalg.vector_norm(fixed_pad - moving_pad)) - 0.0187
+    print("\n---- compare with / paste into src/S0_Arm101/tasks/pick_place/mdp/task.py ----")
+    print(f"APPLE_RADIUS = {0.5 * apple_width:.4f}")
+    print(f"APPLE_CENTER_OFFSET = ({centre_offset[0]:.4f}, {centre_offset[1]:.4f}, {centre_offset[2]:.4f})")
+    print(f"APPLE_REST_Z = {rest_centre_z:.4f}")
+    print("-------------------------------------------------------------------------------")
+    if apple_width > 0.8 * clear_opening:
+        s = 0.065 / apple_width
+        print(f"WARNING: apple {apple_width:.3f} m wide, open jaws clear only {clear_opening:.3f} m: "
+              f"set scale=({s:.2f}, {s:.2f}, {s:.2f}) in Apple.py and probe again.")
 print("=======================================\n")
 
 if args.hold:

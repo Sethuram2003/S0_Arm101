@@ -12,7 +12,7 @@ from isaaclab_rl.rsl_rl import (
 @configclass
 class PPORunnerCfg(RslRlOnPolicyRunnerCfg):
     # Settings follow NVIDIA's SO-101 vial tutorial (rsl_rl_ppo_cfg.py), adapted to our
-    # absolute (smoothed) joint targets: longer rollouts, longer horizon, bounded std.
+    # incremental joint targets: longer rollouts, longer horizon, bounded std.
     num_steps_per_env = 32
     max_iterations = 3000
     save_interval = 100

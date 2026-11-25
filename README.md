@@ -5,16 +5,29 @@ An installable downstream Isaac Lab task package with a standard uv `src` layout
 The registered tasks are:
 - `S0Arm101-Pick-Place-Robot`
 
-## Implement the Task
+## Apple-in-bowl task
 
-This project contains task scaffolding. Before running or training, replace `MISSING` configuration values and
-implement functions that raise `NotImplementedError`. Define the scene and robot assets, physics and timing,
-action and observation spaces, rewards, termination conditions, and reset behavior. Manager-based task terms live
-in the family's `mdp` package. Define assets in the scene configuration; direct environments inherit scene creation
-from the framework. If AMP is selected, implement reference-motion collection as well. Direct AMP tasks must also
-update observation history and supply `self.extras["amp_obs"]` on every step.
+An SO-ARM101 picks up a real (SimReady) apple and puts it in a bowl. RL with rsl_rl PPO, Isaac Lab 3.0 (PhysX).
 
-Registrations and agent configurations are provided so you can build on the same structure as the runnable example.
+- `S0Arm101-Pick-Place-Robot`: training (half the episodes start at the apple, some with it already held).
+- `S0Arm101-Pick-Place-Robot-Play`: evaluation from the home pose, ends on success.
+
+```bash
+# measure the apple / bowl and check the jaw geometry (prints the APPLE_* values for mdp/task.py)
+uv run python scripts/probe_scene.py --headless
+# scripted grasp-and-lift (no learning): can the jaws physically lift the apple?
+uv run python scripts/grasp_test.py --headless
+# train (add --checkpoint /abs/path/model_XXXX.pt to continue from a run), then watch it
+uv run isaaclab train --rl_library rsl_rl --task S0Arm101-Pick-Place-Robot --num_envs 4096 --headless
+uv run isaaclab play --rl_library rsl_rl --task S0Arm101-Pick-Place-Robot-Play --num_envs 16 --viz kit
+```
+
+Where things are:
+- `mdp/task.py`: scene layout, measured apple / bowl / jaw geometry, and every predicate (grasped, in bowl, ...).
+- `mdp/rewards.py`: progress reward before the grasp, per-step hold / lift / carry / placed rewards after it.
+- `mdp/actions.py`: incremental joint targets (action 0 = hold still). `mdp/assisted_start.py`: training resets at the apple.
+- `assets/data/Apple.py`: the apple USD with its own physics (SDF collider, 0.16 kg, friction 0.45, restitution 0.4).
+- Logs: `Stage/reached_*` = share of episodes that reached each stage.
 
 ## Installation
 

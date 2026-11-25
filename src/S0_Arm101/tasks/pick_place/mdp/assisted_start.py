@@ -9,15 +9,18 @@ the policy must find reach -> close -> clamp -> lift purely by chance; starting 
 episodes at the grasp lets it practise closing and lifting from the first iteration, while the
 home-pose episodes still teach the approach.
 
-How a start is built (no IK at run time):
+How a start is built (all on the GPU, batched):
   1. arm joints = PREGRASP_Q + small random noise, gripper open;
-  2. forward kinematics (exact so101_new_calib.urdf transforms, checked against probe_scene.py:
-     pad gap 0.1259 m open / 0.0187 m closed, identical) gives where the jaws will close;
-  3. the apple is put there, on the table. Samples whose jaws would end up too high, too low,
-     or with a fingertip in the table are left at the normal home start.
+  2. a few Jacobian steps on the exact so101_new_calib.urdf forward kinematics (checked against
+     probe_scene.py: pad gap 0.1259 m open / 0.0187 m closed, identical) move the jaw-closing
+     point to the apple's centre height, gripper orientation unchanged;
+  3. the apple is put there, on the table. Samples with a fingertip in the table are left at
+     the normal home start.
+  4. `lifted_fraction` of them instead start with the jaws closed on the apple in the air.
 
-PREGRASP_Q was solved offline: gripper pointing straight down, jaw-closing point on the
-nominal apple centre (0.20, -0.15), 0.0 mm error.
+The jaw-closing point is where the pads touch an apple of diameter 2 * APPLE_RADIUS
+(gripper_stall_angle), so this works for any apple size: ball 0.565 rad, real apple ~0.83 rad.
+PREGRASP_Q was solved offline: gripper pointing straight down, jaws around (0.20, -0.15).
 """
 
 from __future__ import annotations
@@ -30,6 +33,7 @@ import torch
 import isaaclab.utils.math as math_utils
 
 from .task import (
+    APPLE_CENTER_OFFSET,
     APPLE_RADIUS,
     APPLE_REST_Z,
     ARM_JOINTS,
@@ -57,8 +61,12 @@ PREGRASP_Q = (0.714, 0.1378, 0.2562, 1.1768, -0.3112)
 """Arm joints (ARM_JOINTS order) with the jaws around the nominal apple, gripper pointing down."""
 PREGRASP_NOISE = (0.15, 0.06, 0.06, 0.10, 0.50)
 """Uniform +/- noise per arm joint [rad], so the policy sees many grasp approaches."""
-GRIPPER_STALL = 0.565
-"""Jaw angle at which the pads touch a 5 cm ball (pad gap 0.0687 m): defines where the jaws close."""
+PAD_CONTACT_GAP = 0.0187
+"""Pad-centre distance when the two pads touch (gripper fully closed, probe). Pads touch an apple
+of width D at pad-centre distance D + PAD_CONTACT_GAP."""
+HELD_SQUEEZE_MARGIN = 0.002
+"""Held starts: jaws set this much [m] wider than the apple, so the (not quite round) apple never
+starts inside a finger; the closing jaw takes it up within a step."""
 LIFT_RANGE = (0.02, 0.10)
 """Held-in-the-air starts: jaws raised this far [m] above the on-table grasp."""
 APPLE_CLEARANCE = 0.006
@@ -106,6 +114,26 @@ def pad_positions_base(arm_q: torch.Tensor, gripper_q: torch.Tensor) -> tuple[to
     return fixed, moving
 
 
+_STALL_CACHE: dict[float, float] = {}
+
+
+def gripper_stall_angle(width: float = 2 * APPLE_RADIUS) -> float:
+    """Jaw angle [rad] at which both pads touch an apple `width` wide (bisection on the URDF FK).
+    5 cm ball -> 0.565 rad (matches the probe), real apple 6.84 cm -> ~0.83 rad."""
+    if width not in _STALL_CACHE:
+        arm = torch.tensor([PREGRASP_Q])
+        lo, hi = -0.2, GRIPPER_OPEN
+        for _ in range(40):
+            mid = 0.5 * (lo + hi)
+            fixed, moving = pad_positions_base(arm, torch.tensor([mid]))
+            if float(torch.linalg.vector_norm(fixed - moving)) < width + PAD_CONTACT_GAP:
+                lo = mid
+            else:
+                hi = mid
+        _STALL_CACHE[width] = 0.5 * (lo + hi)
+    return _STALL_CACHE[width]
+
+
 def assisted_start(
     env: ManagerBasedRLEnv,
     env_ids: torch.Tensor,
@@ -117,7 +145,7 @@ def assisted_start(
     """Reset event (put it LAST): for `fraction` of the resetting envs, start at the apple.
 
     jaw_dz: height of the jaw-closing point relative to the apple centre [m] (negative = pads
-    below the apple's equator). z_tol: accepted +/- error on that height. Returns the env ids
+    below the apple's equator). z_tol: +/- random spread of that height. Returns the env ids
     that got an assisted start (the event manager ignores it; scripts/grasp_test.py uses it).
     lifted_fraction: share of the assisted starts that begin with the apple already held in the air.
     """
@@ -129,75 +157,89 @@ def assisted_start(
     robot, apple = env.scene["robot"], env.scene["apple"]
     device = env.device
     n = ids.shape[0]
+    arm_ids = robot.find_joints(ARM_JOINTS, preserve_order=True)[0]
+    grip_id = robot.find_joints(GRIPPER_JOINT)[0][0]
+    limits = _t(robot.data.soft_joint_pos_limits)[ids][:, arm_ids]
+    stall = gripper_stall_angle()
+
+    # base frame -> world
+    root_pos = _t(robot.data.root_pos_w)[ids, :3]
+    root_quat = _t(robot.data.root_quat_w)[ids]
+
+    def to_world(p):
+        return root_pos + math_utils.quat_apply(root_quat, p)
 
     # 1. sample arm joints around the pre-grasp pose
     noise = torch.tensor(PREGRASP_NOISE, device=device)
     arm_q = torch.tensor(PREGRASP_Q, device=device) + (2.0 * torch.rand(n, 5, device=device) - 1.0) * noise
 
-    # 2. where the jaws close (stall-angle pad midpoint), and the open fingertips, in the base frame
-    f_stall, m_stall = pad_positions_base(arm_q, torch.full((n,), GRIPPER_STALL, device=device))
+    # 2. jaw-closing point to the apple's centre height (+ jaw_dz, +/- spread), orientation kept
+    table = table_z(env)[ids]
+    apple_z = table + APPLE_REST_Z
+    f0, m0 = pad_positions_base(arm_q, torch.full((n,), stall, device=device))
+    target_z = apple_z + jaw_dz + (2.0 * torch.rand(n, device=device) - 1.0) * 0.8 * z_tol
+    arm_q = _raise_jaws(arm_q, target_z - to_world(0.5 * (f0 + m0))[:, 2], limits, stall)
+
+    # where the jaws close (stall-angle pad midpoint) and where the open fingertips are
+    f_stall, m_stall = pad_positions_base(arm_q, torch.full((n,), stall, device=device))
     f_open, m_open = pad_positions_base(arm_q, torch.full((n,), GRIPPER_OPEN, device=device))
-    close_point = 0.5 * (f_stall + m_stall)
     away = m_stall - f_stall
     away[:, 2] = 0.0
     away = away / torch.linalg.vector_norm(away, dim=-1, keepdim=True).clamp_min(1e-6)
+    close_w, f_open_w, m_open_w, f_stall_w = (
+        to_world(p) for p in (0.5 * (f_stall + m_stall), f_open, m_open, f_stall)
+    )
 
-    # base frame -> world
-    root_pos = _t(robot.data.root_pos_w)[ids, :3]
-    root_quat = _t(robot.data.root_quat_w)[ids]
-    def to_world(p):
-        return root_pos + math_utils.quat_apply(root_quat, p)
-    close_w, f_open_w, m_open_w, f_stall_w = (to_world(p) for p in (close_point, f_open, m_open, f_stall))
-
-    # 3. keep only starts where the jaws are at the apple's height and no fingertip is in the table
-    table = table_z(env)[ids]
-    apple_z = table + APPLE_REST_Z
+    # 3. keep starts that reached the height (joint limits) and have no fingertip in the table
     lowest_tip = torch.minimum(torch.minimum(f_open_w[:, 2], m_open_w[:, 2]), f_stall_w[:, 2])
     ok = ((close_w[:, 2] - apple_z - jaw_dz).abs() < z_tol) & (lowest_tip > table + 0.006)
     if not ok.any():
         return None
-    ids, arm_q, close_w, away, apple_z = ids[ok], arm_q[ok], close_w[ok], away[ok], apple_z[ok]
+    ids, arm_q, close_w, away, apple_z, limits = ids[ok], arm_q[ok], close_w[ok], away[ok], apple_z[ok], limits[ok]
+    root_pos, root_quat = root_pos[ok], root_quat[ok]
     n = ids.shape[0]
 
-    # Some starts are HELD in the air: arm raised by a random height (gripper still pointing
-    # down), jaws at the stall angle on the apple, apple between the pads. The policy then
-    # practises keeping the grip, lifting and carrying from the first iteration (the tutorial
-    # samples every task phase); if these apples drop at once, the grip itself is the problem.
+    # 4. Some starts are HELD in the air: arm raised by a random height (gripper still pointing
+    # down), jaws just around the apple, apple between the pads. The policy then practises
+    # keeping the grip, lifting and carrying from the first iteration (the tutorial samples
+    # every task phase). The ball run went from 0 % to 98 % placed with these.
     held = torch.rand(n, device=device) < lifted_fraction
+    held_jaw = gripper_stall_angle(2 * APPLE_RADIUS + HELD_SQUEEZE_MARGIN)
     if held.any():
         raise_by = LIFT_RANGE[0] + (LIFT_RANGE[1] - LIFT_RANGE[0]) * torch.rand(int(held.sum()), device=device)
-        limits = _t(robot.data.soft_joint_pos_limits)[ids[held]][:, robot.find_joints(ARM_JOINTS, preserve_order=True)[0]]
-        arm_q[held] = _raise_jaws(arm_q[held], raise_by, limits)
+        arm_q[held] = _raise_jaws(arm_q[held], raise_by, limits[held], stall)
 
-    # robot: arm at the sampled pose, gripper open (or closed on the apple if held), at rest
-    arm_ids = robot.find_joints(ARM_JOINTS, preserve_order=True)[0]
-    grip_id = robot.find_joints(GRIPPER_JOINT)[0][0]
+    # robot: arm at the sampled pose, gripper open (or around the apple if held), at rest
     joint_pos = _t(robot.data.default_joint_pos)[ids].clone()
     joint_pos[:, arm_ids] = arm_q
-    joint_pos[:, grip_id] = torch.where(held, GRIPPER_STALL, GRIPPER_OPEN)
+    joint_pos[:, grip_id] = torch.where(held, held_jaw, GRIPPER_OPEN)
     robot.write_joint_position_to_sim_index(position=joint_pos, env_ids=ids)
     robot.write_joint_velocity_to_sim_index(velocity=torch.zeros_like(joint_pos), env_ids=ids)
 
-    # apple: on the table at the jaw-closing point, nudged away from the fixed finger;
-    # held starts: exactly between the pads, wherever the raised jaws are
-    pos = close_w + APPLE_CLEARANCE * away
-    pos[:, 2] = apple_z + 0.002
+    # apple CENTRE: on the table at the jaw-closing point, nudged away from the fixed finger;
+    # held starts: between the pads, wherever the raised jaws are
+    centre = close_w + APPLE_CLEARANCE * away
+    centre[:, 2] = apple_z + 0.002
     if held.any():
-        f_h, m_h = pad_positions_base(arm_q[held], torch.full((int(held.sum()),), GRIPPER_STALL, device=device))
-        root_pos = _t(robot.data.root_pos_w)[ids[held], :3]
-        root_quat = _t(robot.data.root_quat_w)[ids[held]]
-        pos[held] = root_pos + math_utils.quat_apply(root_quat, 0.5 * (f_h + m_h))
+        nh = int(held.sum())
+        f_h, m_h = pad_positions_base(arm_q[held], torch.full((nh,), held_jaw, device=device))
+        centre[held] = root_pos[held] + math_utils.quat_apply(root_quat[held], 0.5 * (f_h + m_h))
+    # written upright (identity rotation), so origin = centre - APPLE_CENTER_OFFSET
+    origin = centre - torch.tensor(APPLE_CENTER_OFFSET, device=device)
     quat = torch.zeros(n, 4, device=device)
     quat[:, 3] = 1.0  # (x, y, z, w)
-    apple.write_root_pose_to_sim_index(root_pose=torch.cat([pos, quat], dim=-1), env_ids=ids)
+    apple.write_root_pose_to_sim_index(root_pose=torch.cat([origin, quat], dim=-1), env_ids=ids)
     apple.write_root_velocity_to_sim_index(root_velocity=torch.zeros(n, 6, device=device), env_ids=ids)
     return ids
 
 
-def _raise_jaws(arm_q: torch.Tensor, raise_by: torch.Tensor, limits: torch.Tensor, iters: int = 10) -> torch.Tensor:
-    """Move the jaw-closing point straight up by `raise_by` [m] with the gripper orientation kept
-    (damped least squares on the URDF forward kinematics; wrist_roll untouched)."""
-    grip = torch.full((arm_q.shape[0],), GRIPPER_STALL, device=arm_q.device)
+def _raise_jaws(
+    arm_q: torch.Tensor, raise_by: torch.Tensor, limits: torch.Tensor, jaw: float, iters: int = 10
+) -> torch.Tensor:
+    """Move the jaw-closing point (pad midpoint at jaw angle `jaw`) straight up by `raise_by` [m]
+    (negative = down) with the gripper orientation kept: least squares on the URDF forward
+    kinematics, wrist_roll untouched, joint limits respected."""
+    grip = torch.full((arm_q.shape[0],), jaw, device=arm_q.device)
 
     def features(q):
         t, fixed, moving = gripper_fk_base(q, grip)
@@ -218,5 +260,3 @@ def _raise_jaws(arm_q: torch.Tensor, raise_by: torch.Tensor, limits: torch.Tenso
         q = torch.maximum(torch.minimum(q, limits[..., 1]), limits[..., 0])
     return q
 
-
-assert abs(2 * APPLE_RADIUS - 0.05) < 1e-6, "GRIPPER_STALL was computed for a 5 cm apple"
