@@ -1,137 +1,109 @@
 # Copyright (c) 2022-2026, The Isaac Lab Project Developers.
 # SPDX-License-Identifier: BSD-3-Clause
 
-import os
+"""SO-ARM101: pick the apple up and put it in the bowl."""
 
-import isaaclab.sim as sim_utils
 import isaaclab.envs.mdp as isaac_mdp
+import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg
 from isaaclab.envs import ManagerBasedRLEnvCfg
+from isaaclab.envs.mdp.actions import BinaryJointPositionActionCfg
 from isaaclab.managers import (
     ActionTermCfg,
+    CurriculumTermCfg as CurrTerm,
     EventTermCfg as EventTerm,
     ObservationGroupCfg as ObsGroup,
     ObservationTermCfg as ObsTerm,
     RewardTermCfg as RewTerm,
-    TerminationTermCfg as DoneTerm,
     SceneEntityCfg,
+    TerminationTermCfg as DoneTerm,
 )
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg
-from isaaclab.utils import configclass
-from isaaclab.envs.mdp.actions import JointPositionActionCfg
 from isaaclab.sim.spawners.from_files.from_files_cfg import GroundPlaneCfg, UsdFileCfg
+from isaaclab.utils import configclass
 from isaaclab_physx.physics import PhysxCfg
 
+from S0_Arm101.assets import TABLE_INSTANCEABLE_USD
+from S0_Arm101.assets.data.Apple import APPLE_CFG
+from S0_Arm101.assets.data.Bowl import BOWL_CFG
 from S0_Arm101.assets.data.S0_ARM101 import SO_ARM101_CFG
-from S0_Arm101.tasks.pick_place.mdp import observations, rewards, terminations, events
-
-_TABLE_USD = os.path.abspath(
-    os.path.join(
-        os.path.dirname(__file__),
-        "..", "..", "..", "..",
-        "assets", "data", "seattle_lab_table", "table_instanceable.usd",
-    )
+from S0_Arm101.tasks.pick_place import mdp
+from S0_Arm101.tasks.pick_place.mdp.task import (
+    APPLE_RADIUS,
+    APPLE_RANDOM_XY,
+    APPLE_REST_Z,
+    APPLE_XY,
+    ARM_JOINTS,
+    BOWL_XY,
+    GRIPPER_CLOSE,
+    GRIPPER_JOINT,
+    GRIPPER_OPEN,
+    ROBOT_BASE_POS,
+    TABLE_HEIGHT,
 )
 
-TABLE_HEIGHT = 0.95
-ROBOT_BASE_OFFSET = 0.001
+ROBOT_HOME_JOINT_POS = {
+    "shoulder_pan": 0.0,
+    "shoulder_lift": -0.6,
+    "elbow_flex": 0.9,
+    "wrist_flex": 0.7,
+    "wrist_roll": 0.0,
+    GRIPPER_JOINT: GRIPPER_OPEN,
+}
 
 
 @configclass
 class PickPlaceSceneCfg(InteractiveSceneCfg):
-    """Robot, table, ground, light, red cube, green target."""
+    """Robot, table, apple, bowl, ground, light. No contact sensors: the policy must not need them."""
 
     robot: ArticulationCfg = SO_ARM101_CFG.replace(
         prim_path="{ENV_REGEX_NS}/Robot",
         spawn=SO_ARM101_CFG.spawn.replace(fix_root_link=True),
-        init_state=ArticulationCfg.InitialStateCfg(
-            pos=(0.0, 0.0, TABLE_HEIGHT + ROBOT_BASE_OFFSET),
-            joint_pos={
-                "shoulder_pan": 0.0, "shoulder_lift": 0.0, "elbow_flex": 0.0,
-                "wrist_flex": 0.0, "wrist_roll": 0.0,
-                "gripper": 1.0,   # <-- CHANGED: spawn with gripper OPEN
-            },
-        ),
+        init_state=ArticulationCfg.InitialStateCfg(pos=ROBOT_BASE_POS, joint_pos=ROBOT_HOME_JOINT_POS),
     )
 
-    table = AssetBaseCfg(
+    table: AssetBaseCfg = AssetBaseCfg(
         prim_path="{ENV_REGEX_NS}/Table",
-        init_state=AssetBaseCfg.InitialStateCfg(
-            pos=[0.0, 0.0, TABLE_HEIGHT], rot=[0.0, 0.0, 0.0, 1.0],
-        ),
-        spawn=UsdFileCfg(usd_path=_TABLE_USD),
+        init_state=AssetBaseCfg.InitialStateCfg(pos=(0.0, 0.0, TABLE_HEIGHT), rot=(0.0, 0.0, 0.0, 1.0)),
+        spawn=UsdFileCfg(usd_path=str(TABLE_INSTANCEABLE_USD)),
     )
 
-    ground = AssetBaseCfg(
+    apple: RigidObjectCfg = APPLE_CFG.replace(
+        prim_path="{ENV_REGEX_NS}/Apple",
+        spawn=APPLE_CFG.spawn.replace(radius=APPLE_RADIUS),
+        init_state=APPLE_CFG.init_state.replace(pos=(*APPLE_XY, TABLE_HEIGHT + APPLE_REST_Z + 0.005)),
+    )
+
+    bowl: AssetBaseCfg = BOWL_CFG.replace(
+        prim_path="{ENV_REGEX_NS}/Bowl",
+        init_state=BOWL_CFG.init_state.replace(pos=(*BOWL_XY, TABLE_HEIGHT)),
+    )
+
+    ground: AssetBaseCfg = AssetBaseCfg(
         prim_path="/World/GroundPlane",
-        init_state=AssetBaseCfg.InitialStateCfg(pos=[0.0, 0.0, 0.0]),
         spawn=GroundPlaneCfg(),
     )
 
-    light = AssetBaseCfg(
+    light: AssetBaseCfg = AssetBaseCfg(
         prim_path="/World/Light",
         spawn=sim_utils.DomeLightCfg(intensity=3000.0, color=(0.75, 0.75, 0.75)),
-    )
-
-    red_cube: RigidObjectCfg = RigidObjectCfg(
-        prim_path="{ENV_REGEX_NS}/RedCube",
-        init_state=RigidObjectCfg.InitialStateCfg(
-            pos=(0.10, 0.0, TABLE_HEIGHT + 0.001),
-            rot=(0.0, 0.0, 0.0, 1.0),
-        ),
-        spawn=sim_utils.CuboidCfg(
-            size=(0.04, 0.04, 0.04),
-            rigid_props=sim_utils.RigidBodyPropertiesCfg(
-                solver_position_iteration_count=16,
-                solver_velocity_iteration_count=1,
-                max_angular_velocity=1000.0,
-                max_linear_velocity=1000.0,
-                max_depenetration_velocity=5.0,
-                disable_gravity=False,
-            ),
-            mass_props=sim_utils.MassPropertiesCfg(mass=0.05),
-            collision_props=sim_utils.CollisionPropertiesCfg(),
-            visual_material=sim_utils.PreviewSurfaceCfg(
-                diffuse_color=(1.0, 0.0, 0.0), metallic=0.0, roughness=0.5,
-            ),
-        ),
-    )
-
-    green_target: RigidObjectCfg = RigidObjectCfg(
-        prim_path="{ENV_REGEX_NS}/GreenTarget",
-        init_state=RigidObjectCfg.InitialStateCfg(
-            pos=(0.20, 0.25, TABLE_HEIGHT + 0.0025),
-            rot=(0.0, 0.0, 0.0, 1.0),
-        ),
-        spawn=sim_utils.CuboidCfg(
-            size=(0.08, 0.08, 0.005),
-            rigid_props=sim_utils.RigidBodyPropertiesCfg(
-                kinematic_enabled=True, disable_gravity=True,
-            ),
-            collision_props=None,
-            visual_material=sim_utils.PreviewSurfaceCfg(
-                diffuse_color=(0.0, 1.0, 0.0), metallic=0.0, roughness=0.5,
-            ),
-        ),
     )
 
 
 @configclass
 class ActionsCfg:
-    # Split into two terms so the gripper can reach its full closed↔open range
-    arm_action: ActionTermCfg = JointPositionActionCfg(
-        asset_name="robot",
-        joint_names=["shoulder_pan", "shoulder_lift", "elbow_flex",
-                     "wrist_flex", "wrist_roll"],
-        scale=0.5,
-        use_default_offset=True,
+    # Each action NUDGES the joint targets (<= 0.04 rad/step); 0 = hold still. Smooth, no sag, and
+    # an episode that starts at the apple does not swing back home. See mdp/actions.py.
+    arm_action: ActionTermCfg = mdp.IncrementalJointPositionActionCfg(
+        asset_name="robot", joint_names=ARM_JOINTS, max_step=0.04
     )
-    gripper_action: ActionTermCfg = JointPositionActionCfg(
+    # Open/close only (action < 0 closes). Far easier to learn than a continuous jaw.
+    gripper_action: ActionTermCfg = BinaryJointPositionActionCfg(
         asset_name="robot",
-        joint_names=["gripper"],
-        scale=1.0,   # full range: action=-1 → 0.0 (closed), +1 → 2.0 (clamped to 1.74 open)
-        use_default_offset=True,
+        joint_names=[GRIPPER_JOINT],
+        open_command_expr={GRIPPER_JOINT: GRIPPER_OPEN},
+        close_command_expr={GRIPPER_JOINT: GRIPPER_CLOSE},
     )
 
 
@@ -139,19 +111,15 @@ class ActionsCfg:
 class ObservationsCfg:
     @configclass
     class PolicyCfg(ObsGroup):
-        joint_pos     = ObsTerm(func=isaac_mdp.joint_pos)
-        joint_vel     = ObsTerm(func=isaac_mdp.joint_vel)
-        ee_pos        = ObsTerm(func=observations.ee_position)
-        gripper_to_cube = ObsTerm(func=observations.gripper_to_cube_vector)
-        cube_pos      = ObsTerm(func=observations.cube_position)
-        target_pos    = ObsTerm(func=observations.target_position)
-        cube_to_target = ObsTerm(func=observations.cube_to_target_vector)
-        cube_height   = ObsTerm(func=observations.cube_height_above_table)
-        # NEW: cube linear velocity helps the policy time grasp & release
-        cube_vel      = ObsTerm(
-            func=isaac_mdp.root_lin_vel_w,
-            params={"asset_cfg": SceneEntityCfg("red_cube")},
-        )
+        joint_pos = ObsTerm(func=isaac_mdp.joint_pos_rel)
+        joint_vel = ObsTerm(func=isaac_mdp.joint_vel_rel)
+        arm_target = ObsTerm(func=mdp.arm_target_rel)
+        tcp_pos = ObsTerm(func=mdp.tcp_pos_b)
+        apple_pos = ObsTerm(func=mdp.apple_pos_b)
+        tcp_to_apple = ObsTerm(func=mdp.tcp_to_apple_b)
+        apple_to_bowl = ObsTerm(func=mdp.apple_to_bowl_b)
+        gripper = ObsTerm(func=mdp.gripper_state)
+        actions = ObsTerm(func=isaac_mdp.last_action)
 
         def __post_init__(self):
             self.enable_corruption = False
@@ -162,69 +130,117 @@ class ObservationsCfg:
 
 @configclass
 class EventCfg:
+    # Order matters: default first, then randomise on top of it.
     reset_scene = EventTerm(func=isaac_mdp.reset_scene_to_default, mode="reset")
-    # NEW: clear the "was lifted" buffer on every episode start
-    reset_lift_buffer = EventTerm(func=events.reset_lift_buffer, mode="reset")
-
-    randomize_cube = EventTerm(
+    reset_robot_joints = EventTerm(
+        func=isaac_mdp.reset_joints_by_offset,
+        mode="reset",
+        params={
+            "position_range": (-0.05, 0.05),
+            "velocity_range": (0.0, 0.0),
+            "asset_cfg": SceneEntityCfg("robot", joint_names=ARM_JOINTS),
+        },
+    )
+    reset_apple = EventTerm(
         func=isaac_mdp.reset_root_state_uniform,
         mode="reset",
         params={
             "pose_range": {
-                "x": (0.15, 0.28),
-                "y": (-0.08, 0.08),
-                "z": (0.0, 0.0),
+                "x": (-APPLE_RANDOM_XY, APPLE_RANDOM_XY),
+                "y": (-APPLE_RANDOM_XY, APPLE_RANDOM_XY),
                 "yaw": (-3.14159, 3.14159),
             },
             "velocity_range": {},
-            "asset_cfg": SceneEntityCfg("red_cube"),
+            "asset_cfg": SceneEntityCfg("apple"),
         },
+    )
+    joint_viscous_friction = EventTerm(
+        func=mdp.randomize_joint_viscous_friction,
+        mode="reset",
+        params={"asset_cfg": SceneEntityCfg("robot"), "scale_range": (0.6, 1.5)},
+    )
+    # MUST stay last: half the training episodes start at the apple (NVIDIA SO-101 tutorial's
+    # reset-from-task-phases trick): half of those with the open jaws around it on the table,
+    # half with the apple already held in the air. Play turns it off.
+    assisted_start = EventTerm(
+        func=mdp.assisted_start, mode="reset", params={"fraction": 0.5, "lifted_fraction": 0.5}
     )
 
 
 @configclass
 class RewardsCfg:
-    # --- Rebalanced: push-friendly rewards are down, grasp/lift/carry are up ---
-    alive           = RewTerm(func=isaac_mdp.is_alive, weight=0.05)
-    reach_cube      = RewTerm(func=rewards.reach_cube, weight=0.5)          # was 1.0
-    close_gripper   = RewTerm(func=rewards.close_gripper_on_cube, weight=2.0)
-    lift_cube       = RewTerm(func=rewards.lift_cube, weight=5.0)           # was 2.0
-    carry_to_target = RewTerm(func=rewards.carry_to_target, weight=5.0)
-    cube_on_target  = RewTerm(func=rewards.cube_on_target, weight=25.0)     # was 10.0
-    release_at_tgt  = RewTerm(func=rewards.release_at_target, weight=1.0)
+    # Before the grasp: progress only (no reward for hovering). See mdp/rewards.py.
+    progress = RewTerm(func=mdp.staged_progress, weight=1.0)
+    # While holding: every step. Clamped on the table 0.5 < lifted 6 cm 2.5 < over the bowl 4.5
+    # < released in the bowl 6. Holding is cheap and lifting is what pays: with hold = lift = 1
+    # the policy settled for clamping the apple on the table for 1700 iterations.
+    hold = RewTerm(func=mdp.hold_apple, weight=0.5)
+    lift = RewTerm(func=mdp.lift_apple, weight=2.0)
+    carry = RewTerm(func=mdp.carry_apple, weight=2.0)
+    placed = RewTerm(func=mdp.apple_placed, weight=6.0)
+    apple_lost = RewTerm(func=isaac_mdp.is_terminated_term, weight=-20.0, params={"term_keys": ["apple_off_table"]})
+    # Smoothness (ramped up by the curriculum once the task is learned)
+    action_rate = RewTerm(func=isaac_mdp.action_rate_l2, weight=-1e-3)
+    joint_vel = RewTerm(func=isaac_mdp.joint_vel_l2, weight=-1e-4, params={"asset_cfg": SceneEntityCfg("robot")})
+    joint_limits = RewTerm(func=isaac_mdp.joint_pos_limits, weight=-1.0)
 
 
 @configclass
 class TerminationsCfg:
-    time_out  = DoneTerm(func=isaac_mdp.time_out, time_out=True)
-    success   = DoneTerm(func=terminations.success)
-    bad_state = DoneTerm(func=terminations.bad_state)
+    time_out = DoneTerm(func=isaac_mdp.time_out, time_out=True)
+    apple_off_table = DoneTerm(func=mdp.apple_off_table)
+    # Training does NOT end on success (it keeps earning 4/step in the bowl). Play turns this on.
+    success: DoneTerm | None = None
+
+
+@configclass
+class CurriculumCfg:
+    # common_step_counter counts env steps; 32 steps per PPO iteration -> ~1900 iterations.
+    action_rate = CurrTerm(
+        func=isaac_mdp.modify_reward_weight, params={"term_name": "action_rate", "weight": -1e-2, "num_steps": 60000}
+    )
+    joint_vel = CurrTerm(
+        func=isaac_mdp.modify_reward_weight, params={"term_name": "joint_vel", "weight": -1e-3, "num_steps": 60000}
+    )
 
 
 @configclass
 class PickPlaceEnvCfg(ManagerBasedRLEnvCfg):
     sim: SimulationCfg = SimulationCfg(
-        dt=1.0 / 200.0,
+        dt=1.0 / 120.0,
         physics=PhysxCfg(
+            gpu_collision_stack_size=2**30,
+            gpu_max_rigid_patch_count=2**20,
             gpu_found_lost_pairs_capacity=2**23,
             gpu_total_aggregate_pairs_capacity=2**23,
+            gpu_max_rigid_contact_count=2**23,
             gpu_max_num_partitions=1,
         ),
     )
-
-    scene: PickPlaceSceneCfg = PickPlaceSceneCfg(
-        num_envs=1,
-        env_spacing=4.0,
-        replicate_physics=False,
-    )
+    # Every env is identical, so let PhysX replicate env_0 (much faster to build).
+    # If you hit a cloning/physics-parsing error, set replicate_physics=False.
+    scene: PickPlaceSceneCfg = PickPlaceSceneCfg(num_envs=2048, env_spacing=2.5, replicate_physics=True)
     actions: ActionsCfg = ActionsCfg()
     observations: ObservationsCfg = ObservationsCfg()
     events: EventCfg = EventCfg()
     rewards: RewardsCfg = RewardsCfg()
     terminations: TerminationsCfg = TerminationsCfg()
+    curriculum: CurriculumCfg = CurriculumCfg()
 
     def __post_init__(self) -> None:
+        # 120 Hz physics / 4 = 30 Hz policy, same rate as a LeRobot SO-101 control loop.
+        self.decimation = 4
+        self.episode_length_s = 15.0  # 450 policy steps
         super().__post_init__()
-        self.decimation = 2
-        self.episode_length_s = 10.0
         self.sim.render_interval = self.decimation
+        self.viewer.eye = (1.0, -1.0, 1.4)
+        self.viewer.lookat = (0.15, 0.0, 0.95)
+
+
+@configclass
+class PickPlaceEnvCfg_PLAY(PickPlaceEnvCfg):
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        self.scene.num_envs = 16
+        self.events.assisted_start = None  # evaluate from the home pose, like the real robot
+        self.terminations.success = DoneTerm(func=mdp.apple_placed_and_still)

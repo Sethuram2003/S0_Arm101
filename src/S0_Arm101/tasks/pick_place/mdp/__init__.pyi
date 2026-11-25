@@ -1,39 +1,47 @@
 # Copyright (c) 2022-2026, The Isaac Lab Project Developers.
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Custom MDP terms for the S0-ARM101 pick-and-place task."""
-
-from .observations import (
-    cube_position,
-    target_position,
-    ee_position,
-    cube_to_target_vector,
-    gripper_to_cube_vector,
-    cube_height_above_table,
-)
-
-from .rewards import (
-    reach_cube,
-    close_gripper_on_cube,
-    lift_cube,
-    carry_to_target,
-    cube_on_target,
-    release_at_target,
-)
-
-from .terminations import success, bad_state
-
-from .events import reset, reset_lift_buffer
+"""Custom MDP terms for the apple-in-bowl pick-and-place task."""
 
 __all__ = [
-    # observations
-    "cube_position", "target_position", "ee_position",
-    "cube_to_target_vector", "gripper_to_cube_vector", "cube_height_above_table",
-    # rewards
-    "reach_cube", "close_gripper_on_cube", "lift_cube",
-    "carry_to_target", "cube_on_target", "release_at_target",
-    # terminations
-    "success", "bad_state",
     # events
-    "reset", "reset_lift_buffer",
+    "randomize_joint_viscous_friction",
+    # observations
+    "ee_position_w",
+    "apple_position_obs",
+    "apple_in_bowl_obs",
+    "jaw_contact_flags",
+    "progress_flags",
+    # rewards
+    "approach_progress",
+    "lift_progress",
+    "transport_progress",
+    "milestones",
+    "success",
+    "action_rate_l2",
+    "joint_vel_l2",
+    # terminations
+    "placement_success",
+    "apple_dropped",
 ]
+
+from isaaclab.envs.mdp import *
+
+from .events import randomize_joint_viscous_friction
+from .observations import (
+    apple_in_bowl_obs,
+    apple_position_obs,
+    ee_position_w,
+    jaw_contact_flags,
+    progress_flags,
+)
+from .rewards import (
+    action_rate_l2,
+    approach_progress,
+    joint_vel_l2,
+    lift_progress,
+    milestones,
+    success,
+    transport_progress,
+)
+from .terminations import apple_dropped, placement_success
