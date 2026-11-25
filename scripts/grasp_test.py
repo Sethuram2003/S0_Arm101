@@ -27,6 +27,8 @@ parser.add_argument("--num_envs", type=int, default=768)
 parser.add_argument("--dz", type=str, default="0.008,0.0,-0.005",
                     help="Jaw-closing point height relative to the apple centre [m], one group each.")
 parser.add_argument("--arm_effort", type=float, default=None, help="Override the arm joints' joint_effort_limit [N m] (default 2.94).")
+parser.add_argument("--held", action="store_true",
+                    help="Start every env with the apple HELD in the air (training's held starts): close, hold, open.")
 parser.add_argument("--gripper_effort", type=float, default=None, help="Override the gripper joint_effort_limit [N m] (default 2.94).")
 AppLauncher.add_app_launcher_args(parser)
 args = parser.parse_args()
@@ -43,6 +45,9 @@ from S0_Arm101.tasks.pick_place.mdp.assisted_start import gripper_fk_base  # noq
 
 DZ = [float(x) for x in args.dz.split(",")]
 SETTLE, CLOSE, LIFT, HOLD, RELEASE = 10, 30, 60, 60, 45  # policy steps (30 Hz)
+if args.held:  # jaws already around the apple in the air: close at once, no lift
+    SETTLE, LIFT = 0, 0
+HELD_MIN_HEIGHT = 0.015 if args.held else 0.04
 LIFT_PER_STEP = 0.075 / LIFT  # [m]
 
 cfg = PickPlaceEnvCfg()
@@ -78,7 +83,7 @@ for g, dz in enumerate(DZ):
         todo = torch.nonzero((group == g) & ~valid).squeeze(-1)
         if todo.numel() == 0:
             break
-        ids = mdp.assisted_start(env, todo, fraction=1.0, jaw_dz=dz, z_tol=0.004)
+        ids = mdp.assisted_start(env, todo, fraction=1.0, jaw_dz=dz, z_tol=0.004, lifted_fraction=1.0 if args.held else 0.0)
         if ids is not None:
             valid[ids] = True
 arm_term.reset(torch.arange(n, device=env.device))  # targets = the new joint positions
@@ -115,6 +120,7 @@ def report(step: int, phase: str) -> None:
     h = T.apple_height(env)
     tcp_h = T.tcp_pos_w(env)[:, 2] - T.table_z(env) - T.APPLE_REST_Z
     enc, grasped = T.is_enclosed(env), T.is_grasped(env)
+    rel_vel = torch.linalg.vector_norm(T.apple_vel_w(env) - T.tcp_vel_w(env), dim=-1)  # grasp needs < GRASP_MAX_REL_VEL
     q = T._t(robot.data.joint_pos)
     sag = (arm_term.targets - q[:, arm_ids])[:, 1:3]  # shoulder_lift, elbow_flex
     try:
@@ -128,6 +134,7 @@ def report(step: int, phase: str) -> None:
             continue
         line += (f" | {dz * 100:+.1f}cm: apple {h[m].mean() * 100:5.2f}cm (>4cm {(h[m] > 0.04).float().mean():4.2f})"
                  f" jaw {tcp_h[m].mean() * 100:5.2f}cm enc {enc[m].float().mean():4.2f} grasp {grasped[m].float().mean():4.2f}"
+                 f" relv {rel_vel[m].median():.3f}m/s"
                  f" grip {q[m, grip_id].mean():+.2f}")
     m = valid
     line += (f" | sag lift/elbow {sag[m, 0].mean():+.3f}/{sag[m, 1].mean():+.3f} rad"
@@ -153,7 +160,7 @@ for step in range(total):
         phase, action[:, -1] = "open", 1.0
     env.step(action)
     if step == SETTLE + CLOSE + LIFT + HOLD - 1:
-        held_before_release = (T.apple_height(env) > 0.04) & T.is_grasped(env)
+        held_before_release = (T.apple_height(env) > HELD_MIN_HEIGHT) & T.is_grasped(env)
         lifted_summary = (T.apple_height(env).clone(), held_before_release.clone())
     if step == SETTLE + CLOSE - 1:  # just before lifting: where do the pads touch the apple?
         fixed, moving = T.pad_positions_w(env)
@@ -179,7 +186,7 @@ grip_open = T.gripper_pos(env)
 for g, dz in enumerate(DZ):
     m = (group == g) & valid
     if m.any():
-        print(f"jaws {dz * 100:+.1f} cm vs apple centre: lifted >4 cm and held for 2 s in "
+        print(f"jaws {dz * 100:+.1f} cm vs apple centre: {'held start: still held' if args.held else 'lifted >4 cm and held'} after 2 s in "
               f"{held[m].float().mean() * 100:5.1f}% of {int(m.sum())} envs (mean height {h_lift[m].mean() * 100:.2f} cm)")
         mh = m & held
         if mh.any():

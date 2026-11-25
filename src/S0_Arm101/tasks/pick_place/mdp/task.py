@@ -158,9 +158,14 @@ def apple_pos_w(env: ManagerBasedRLEnv) -> torch.Tensor:
 
 
 def apple_vel_w(env: ManagerBasedRLEnv) -> torch.Tensor:
-    """Linear velocity of the apple CENTRE: v_origin + w x offset."""
+    """Linear velocity of the apple CENTRE: v_origin + w x offset.
+
+    Isaac Lab 3: root_lin_vel_w is the CENTRE-OF-MASS velocity; the offset starts at the rigid-body
+    ORIGIN (root_pos_w), so the origin velocity root_link_lin_vel_w is the matching one.
+    """
     data = env.scene["apple"].data
-    return _t(data.root_lin_vel_w)[:, :3] + torch.cross(_t(data.root_ang_vel_w)[:, :3], _apple_offset_w(env), dim=-1)
+    w = _t(data.root_link_ang_vel_w)[:, :3]
+    return _t(data.root_link_lin_vel_w)[:, :3] + torch.cross(w, _apple_offset_w(env), dim=-1)
 
 
 def bowl_pos_w(env: ManagerBasedRLEnv) -> torch.Tensor:
@@ -226,12 +231,16 @@ def gripper_commanded_closed(env: ManagerBasedRLEnv) -> torch.Tensor:
 
 
 def tcp_vel_w(env: ManagerBasedRLEnv) -> torch.Tensor:
-    """Linear velocity of the TCP point: v_body + w_body x (tcp - body)."""
+    """Linear velocity of the TCP point: v_link + w x (tcp - link origin).
+
+    Isaac Lab 3: body_lin_vel_w is the CENTRE-OF-MASS velocity; the lever arm here starts at the
+    link ORIGIN (body_pos_w), so the link-origin velocity body_link_lin_vel_w is the matching one.
+    """
     robot = env.scene["robot"]
     body = _cache(env)["fixed_body"]  # the TCP moves with the gripper body (the jaw is stalled when holding)
-    v = _t(robot.data.body_lin_vel_w)[:, body, :3]
-    w = _t(robot.data.body_ang_vel_w)[:, body, :3]
-    r = tcp_pos_w(env) - _t(robot.data.body_pos_w)[:, body, :3]
+    v = _t(robot.data.body_link_lin_vel_w)[:, body, :3]
+    w = _t(robot.data.body_link_ang_vel_w)[:, body, :3]
+    r = tcp_pos_w(env) - _t(robot.data.body_link_pos_w)[:, body, :3]
     return v + torch.cross(w, r, dim=-1)
 
 
