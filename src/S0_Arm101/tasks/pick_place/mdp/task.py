@@ -43,7 +43,7 @@ APPLE_RANDOM_XY = 0.03
 # ---------------------------------------------------------------------------
 # The real SimReady apple (assets/data/Apple.py, sm_food_produce_apple_b01_01.usd). Measured from
 # the USD itself: mesh 7.00 x 6.68 x 6.83 cm, rigid-body origin at the BOTTOM of the apple.
-# Re-check with `scripts/probe_scene.py --headless` (it prints these three lines ready to paste).
+# Re-check with `scripts/probe_scene.py` (it prints these three lines ready to paste).
 APPLE_RADIUS = 0.0342
 """Half the apple's horizontal width [m] (what the jaws close on): (7.00 + 6.68) / 4 cm."""
 APPLE_CENTER_OFFSET = (0.0002, -0.0006, 0.0341)

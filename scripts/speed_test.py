@@ -12,7 +12,7 @@ then action 0 for 1 s. Printed per joint and direction:
     tcp      fastest pad-centre speed [m/s]
 Normal SO-101 motion: roughly 0.6-1.2 rad/s per joint and 0.15-0.35 m/s at the gripper.
 
-    uv run python <repo>/scripts/speed_test.py --headless
+    uv run python <repo>/scripts/speed_test.py
     uv run python <repo>/scripts/speed_test.py --num_envs 10 --viz kit     # watch it
 """
 

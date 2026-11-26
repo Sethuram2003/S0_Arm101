@@ -14,13 +14,13 @@ An SO-ARM101 picks up a real (SimReady) apple and puts it in a bowl. RL with rsl
 
 ```bash
 # measure the apple / bowl and check the jaw geometry (prints the APPLE_* values for mdp/task.py)
-uv run python scripts/probe_scene.py --headless
+uv run python scripts/probe_scene.py
 # scripted grasp-and-lift (no learning): can the jaws physically lift the apple?
-uv run python scripts/grasp_test.py --headless
+uv run python scripts/grasp_test.py
 # full-speed joint moves (no learning): how fast the arm goes and whether it stops on command
-uv run python scripts/speed_test.py --headless
+uv run python scripts/speed_test.py
 # generate the physics-validated reset states training starts from (once, and after physics changes)
-uv run python scripts/generate_reset_states.py --headless
+uv run python scripts/generate_reset_states.py
 # train (add --checkpoint /abs/path/model_XXXX.pt to continue from a run), then watch it
 uv run isaaclab train --rl_library rsl_rl --task S0Arm101-Pick-Place-Robot --num_envs 4096 --headless
 uv run isaaclab play --rl_library rsl_rl --task S0Arm101-Pick-Place-Robot-Play --num_envs 16 --viz kit

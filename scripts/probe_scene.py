@@ -3,8 +3,8 @@
 
 """Measure the apple-in-bowl scene so the MEASURE constants in mdp/task.py are right.
 
-    python scripts/probe_scene.py --headless            # apple on the table
-    python scripts/probe_scene.py --headless --apple_in_bowl
+    python scripts/probe_scene.py            # apple on the table
+    python scripts/probe_scene.py --apple_in_bowl
     python scripts/probe_scene.py --hold                # with a viewer: blue = fixed pad,
                                                         # yellow = moving pad, green = TCP
                                                         # (midpoint); gripper toggles every 2 s

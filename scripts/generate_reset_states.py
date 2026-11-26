@@ -15,7 +15,7 @@ Per round, every env:
 A lift / transport row is kept only if the apple is still grasped 0.5 s later. Each row stores the
 joint positions, the joint drive targets and the apple pose.
 
-    uv run python <repo>/scripts/generate_reset_states.py --headless            # ~ a few minutes
+    uv run python <repo>/scripts/generate_reset_states.py            # ~ a few minutes (no --headless: Isaac Lab 3 scripts run headless by default)
     uv run python <repo>/scripts/generate_reset_states.py --num_envs 16 --viz kit --rounds 1   # watch it
 """
 

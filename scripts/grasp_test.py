@@ -13,8 +13,8 @@ The envs are split into groups that grip the apple at different heights (pads ab
 below the apple's equator). If the apple does not come up with the arm here, no reward can
 teach the policy to lift it, and the fix is in the physics / grasp geometry, not in RL.
 
-    uv run python <repo>/scripts/grasp_test.py --headless
-    uv run python <repo>/scripts/grasp_test.py --headless --arm_effort 10
+    uv run python <repo>/scripts/grasp_test.py
+    uv run python <repo>/scripts/grasp_test.py --arm_effort 10
     uv run python <repo>/scripts/grasp_test.py --num_envs 12 --viz kit    # watch it
 """
 
