@@ -9,7 +9,7 @@ The registered tasks are:
 
 An SO-ARM101 picks up a real (SimReady) apple and puts it in a bowl. RL with rsl_rl PPO, Isaac Lab 3.0 (PhysX).
 
-- `S0Arm101-Pick-Place-Robot`: training (half the episodes start at the apple, some with it already held).
+- `S0Arm101-Pick-Place-Robot`: training (half the episodes start from physics-validated mid-task states).
 - `S0Arm101-Pick-Place-Robot-Play`: evaluation from the home pose, ends on success.
 
 ```bash
@@ -17,6 +17,10 @@ An SO-ARM101 picks up a real (SimReady) apple and puts it in a bowl. RL with rsl
 uv run python scripts/probe_scene.py --headless
 # scripted grasp-and-lift (no learning): can the jaws physically lift the apple?
 uv run python scripts/grasp_test.py --headless
+# full-speed joint moves (no learning): how fast the arm goes and whether it stops on command
+uv run python scripts/speed_test.py --headless
+# generate the physics-validated reset states training starts from (once, and after physics changes)
+uv run python scripts/generate_reset_states.py --headless
 # train (add --checkpoint /abs/path/model_XXXX.pt to continue from a run), then watch it
 uv run isaaclab train --rl_library rsl_rl --task S0Arm101-Pick-Place-Robot --num_envs 4096 --headless
 uv run isaaclab play --rl_library rsl_rl --task S0Arm101-Pick-Place-Robot-Play --num_envs 16 --viz kit
@@ -25,9 +29,9 @@ uv run isaaclab play --rl_library rsl_rl --task S0Arm101-Pick-Place-Robot-Play -
 Where things are:
 - `mdp/task.py`: scene layout, measured apple / bowl / jaw geometry, and every predicate (grasped, in bowl, ...).
 - `mdp/rewards.py`: progress reward before the grasp, per-step hold / lift / carry / placed rewards after it.
-- `mdp/actions.py`: incremental joint targets (action 0 = hold still). `mdp/assisted_start.py`: training resets at the apple.
+- `mdp/actions.py`: incremental joint targets (action 0 = hold still), at most 1.2 rad/s per joint, target at most 0.25 rad ahead of the joint. `mdp/reset_states.py`: training resets from generated states (`scripts/generate_reset_states.py`).
 - `assets/data/Apple.py`: the apple USD with its own physics (SDF collider, 0.16 kg, friction 0.45, restitution 0.4).
-- Logs: `Stage/reached_*` = share of episodes that reached each stage.
+- Logs: `Stage/reached_*` = share of episodes that reached each stage; `Speed/tcp_peak_mps` and `Speed/arm_joint_peak_rads` = fastest gripper / joint speed per episode (normal: about 0.15-0.35 m/s and 0.6-1.2 rad/s).
 
 ## Installation
 

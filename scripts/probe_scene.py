@@ -34,6 +34,7 @@ cfg.scene.num_envs = 1
 cfg.events.reset_apple = None
 cfg.events.reset_robot_joints = None
 cfg.events.assisted_start = None
+cfg.events.reset_from_states = None  # needs the generated states; not used here
 cfg.terminations.apple_off_table = None
 cfg.rewards.apple_lost = None  # it looks up the apple_off_table termination
 cfg.terminations.success = None  # keep the probe running if the apple lands in the bowl

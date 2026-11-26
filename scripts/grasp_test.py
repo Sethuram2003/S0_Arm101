@@ -54,6 +54,7 @@ cfg = PickPlaceEnvCfg()
 cfg.scene.num_envs = args.num_envs
 cfg.episode_length_s = 60.0
 cfg.events.assisted_start = None  # applied by hand below, per group
+cfg.events.reset_from_states = None  # needs the generated states; not used here
 cfg.terminations.apple_off_table = None
 cfg.terminations.success = None
 cfg.rewards.apple_lost = None

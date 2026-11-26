@@ -86,9 +86,10 @@ GRASP_RADIUS = APPLE_RADIUS + 0.015
 """TCP must be this close to the apple centre to count as a grasp [m]."""
 GRIPPER_BLOCKED_MARGIN = 0.12
 """Jaw stopped at least this far [rad] short of GRIPPER_CLOSE => something is between the jaws."""
-ENCLOSE_RADIUS = APPLE_RADIUS
-"""TCP (midpoint of the two pads) inside the apple's volume. Physically only possible with the
-apple BETWEEN the jaws: on top of it or beside it, the pad midpoint is outside the apple."""
+ENCLOSE_RADIUS = 0.5 * APPLE_RADIUS
+"""Clamp counts only with the pad centre within this distance [m] of the apple CENTRE (1.7 cm).
+With the radius itself (3.4 cm for the real apple) a jaw closing on the side of the apple, on a
+narrow chord far from the centre, also counted, so off-centre grasps were rewarded."""
 GRIPPER_STALL_VEL = 0.5
 """Jaw joint speed below this [rad/s] = jaw has stopped moving (stalled on something)."""
 GRASP_MIN_LIFT = 0.01

@@ -164,12 +164,17 @@ class EventCfg:
         mode="reset",
         params={"asset_cfg": SceneEntityCfg("robot"), "scale_range": (0.6, 1.5)},
     )
-    # MUST stay last: half the training episodes start at the apple (NVIDIA SO-101 tutorial's
-    # reset-from-task-phases trick): half of those with the open jaws around it on the table,
-    # half with the apple already held in the air. Play turns it off.
-    assisted_start = EventTerm(
-        func=mdp.assisted_start, mode="reset", params={"fraction": 0.5, "lifted_fraction": 0.5}
+    # MUST stay last: half the training episodes start from a PHYSICS-VALIDATED mid-task state
+    # (NVIDIA SO-101 tutorial: "every phase is a physics-validated state reached by executing the
+    # task"; training samples all phases uniformly, evaluation starts from home). The states come
+    # from scripts/generate_reset_states.py (run it once). Play turns this off.
+    reset_from_states = EventTerm(
+        func=mdp.reset_from_states,
+        mode="reset",
+        params={"fraction": 0.5, "phase_weights": (1.0, 1.0, 1.0, 1.0)},  # pregrasp, grasp, lift, transport
     )
+    # Analytic starts with the jaws around the apple; used by the scripts (generator, grasp test).
+    assisted_start: EventTerm | None = None
 
 
 @configclass
@@ -247,5 +252,5 @@ class PickPlaceEnvCfg_PLAY(PickPlaceEnvCfg):
     def __post_init__(self) -> None:
         super().__post_init__()
         self.scene.num_envs = 16
-        self.events.assisted_start = None  # evaluate from the home pose, like the real robot
+        self.events.reset_from_states = None  # evaluate from the home pose, like the real robot
         self.terminations.success = DoneTerm(func=mdp.apple_placed_and_still)
