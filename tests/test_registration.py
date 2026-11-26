@@ -18,6 +18,20 @@ def test_task_registrations():
             "env_cfg_entry_point": "S0_Arm101.tasks.pick_place.config.robot.env_cfg:PickPlaceEnvCfg",
             "rsl_rl_cfg_entry_point": "S0_Arm101.tasks.pick_place.config.robot.agents.rsl_rl_ppo_cfg:PPORunnerCfg",
         },
+        "S0Arm101-Pick-Place-Robot-Camera": {
+            "entry_point": "isaaclab.envs:ManagerBasedRLEnv",
+            "env_cfg_entry_point": "S0_Arm101.tasks.pick_place.config.robot.camera_env_cfg:PickPlaceCameraEnvCfg",
+            "rsl_rl_cfg_entry_point": (
+                "S0_Arm101.tasks.pick_place.config.robot.agents.rsl_rl_distillation_cfg:CameraDistillationRunnerCfg"
+            ),
+        },
+        "S0Arm101-Pick-Place-Robot-Camera-Play": {
+            "entry_point": "isaaclab.envs:ManagerBasedRLEnv",
+            "env_cfg_entry_point": "S0_Arm101.tasks.pick_place.config.robot.camera_env_cfg:PickPlaceCameraEnvCfg_PLAY",
+            "rsl_rl_cfg_entry_point": (
+                "S0_Arm101.tasks.pick_place.config.robot.agents.rsl_rl_distillation_cfg:CameraDistillationRunnerCfg"
+            ),
+        },
     }
 
     for task_id, expected_values in expected.items():

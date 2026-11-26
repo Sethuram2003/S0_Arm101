@@ -24,3 +24,26 @@ gym.register(
         "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:PPORunnerCfg",
     },
 )
+
+# Camera student (wrist + top camera + proprioception), distilled from the state teacher above:
+#   uv run isaaclab train --rl_library rsl_rl --task S0Arm101-Pick-Place-Robot-Camera --num_envs 1024 --headless \
+#       --checkpoint /abs/path/to/logs/rsl_rl/so101_apple_bowl/<run>/model_XXXX.pt
+gym.register(
+    id="S0Arm101-Pick-Place-Robot-Camera",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.camera_env_cfg:PickPlaceCameraEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_distillation_cfg:CameraDistillationRunnerCfg",
+    },
+)
+
+gym.register(
+    id="S0Arm101-Pick-Place-Robot-Camera-Play",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.camera_env_cfg:PickPlaceCameraEnvCfg_PLAY",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_distillation_cfg:CameraDistillationRunnerCfg",
+    },
+)

@@ -33,6 +33,30 @@ Where things are:
 - `assets/data/Apple.py`: the apple USD with its own physics (SDF collider, 0.16 kg, friction 0.45, restitution 0.4).
 - Logs: `Stage/reached_*` = share of episodes that reached each stage; `Speed/tcp_peak_mps` and `Speed/arm_joint_peak_rads` = fastest gripper / joint speed per episode (normal: about 0.15-0.35 m/s and 0.6-1.2 rad/s).
 
+### Camera student (wrist + top camera)
+
+The trained state policy is the TEACHER; a camera STUDENT is distilled from it (NVIDIA SO-101 tutorial method:
+the student drives, the teacher labels every state it visits). The student sees only what the real robot has:
+- wrist camera: the real WowRobo camera of the official SO-101 USD, on the `gripper` link
+  (`gripper/wowrobo_2MP_camera`, 13.6 mm lens), policy view 64 x 48, 2 frames;
+- top camera: fixed, straight down, 0.70 m above the table over (0.15, 0.0) in the robot frame, same lens,
+  policy view 128 x 96, 2 frames (from home the wrist camera cannot see the apple; the top camera can);
+- joint positions / velocities, arm targets, last action.
+
+```bash
+# look at both cameras first (PNGs: home / jaws around apple / apple held; full render + policy view)
+uv run python scripts/camera_check.py --out ~/camera_check
+# distil (--checkpoint = the trained state teacher)
+uv run isaaclab train --rl_library rsl_rl --task S0Arm101-Pick-Place-Robot-Camera --num_envs 1024 --headless \
+    --checkpoint /abs/path/logs/rsl_rl/so101_apple_bowl/<run>/model_XXXX.pt
+# watch the student from home
+uv run isaaclab play --rl_library rsl_rl --task S0Arm101-Pick-Place-Robot-Camera-Play --num_envs 16 --viz kit \
+    --checkpoint /abs/path/logs/rsl_rl/so101_apple_bowl_camera/<run>/model_XXXX.pt
+```
+Files: `config/robot/camera_env_cfg.py` (cameras, student observations), `config/robot/agents/rsl_rl_distillation_cfg.py`,
+`mdp/observations.py` (`camera_rgb`). On the real robot, mount the top camera at the same place (or change
+`TOP_CAMERA_XY` / `TOP_CAMERA_HEIGHT`) and rectify both real images to the same 75 deg horizontal field of view.
+
 ## Installation
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then create the project environment. The default
