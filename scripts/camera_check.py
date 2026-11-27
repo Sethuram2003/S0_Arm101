@@ -11,8 +11,10 @@ and writes, per env and camera, the full render and the policy's view (what the 
 as PNGs to --out. Check: the top camera shows robot, apple and bowl; the wrist camera shows the jaws and,
 in envs 1-2, the apple between them.
 
-    uv run python <repo>/scripts/camera_check.py
-    uv run python <repo>/scripts/camera_check.py --out ~/camera_check
+    env -u DISPLAY uv run python <repo>/scripts/camera_check.py --visualizer none --out ~/camera_check
+
+Camera rendering loads Isaac Lab's headless rendering kit; with DISPLAY set it fails with GLXBadFBConfig,
+hence `env -u DISPLAY`.
 """
 
 import argparse
@@ -23,6 +25,7 @@ parser = argparse.ArgumentParser(description="Save wrist / top camera images of 
 parser.add_argument("--out", type=str, default="camera_check", help="Output directory for the PNGs.")
 AppLauncher.add_app_launcher_args(parser)
 args = parser.parse_args()
+args.enable_cameras = True  # camera sensors need the rendering pipeline (else: SDGPipeline / Py_Graph errors)
 app = AppLauncher(args).app
 
 import struct  # noqa: E402

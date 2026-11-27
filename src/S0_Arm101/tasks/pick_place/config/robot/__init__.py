@@ -26,7 +26,8 @@ gym.register(
 )
 
 # Camera student (wrist + top camera + proprioception), distilled from the state teacher above:
-#   uv run isaaclab train --rl_library rsl_rl --task S0Arm101-Pick-Place-Robot-Camera --num_envs 1024 --headless \
+#   unset DISPLAY
+#   uv run isaaclab train --rl_library rsl_rl --task S0Arm101-Pick-Place-Robot-Camera --num_envs 1024 \
 #       --checkpoint /abs/path/to/logs/rsl_rl/so101_apple_bowl/<run>/model_XXXX.pt
 gym.register(
     id="S0Arm101-Pick-Place-Robot-Camera",
